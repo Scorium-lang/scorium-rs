@@ -58,6 +58,10 @@ tests pass, CI compares the workspace version with every version already on
 crates.io. It publishes only crates whose workspace version is newer, in
 dependency order; equal versions are skipped and version downgrades fail. A
 separate RustSec audit must also pass before the publish job can start.
+After every pending crate publishes successfully, CI creates the matching
+`v<workspace-version>` Git tag and GitHub Release at the exact release commit.
+Documentation-only pushes and unchanged versions do not create tags or
+releases.
 
 Publishing uses crates.io Trusted Publishing with GitHub Actions OIDC. Each
 of these crates must trust organization `Scorium-lang`, repository
@@ -70,6 +74,10 @@ of these crates must trust organization `Scorium-lang`, repository
 - `scorium-cli`
 
 No long-lived crates.io API token is stored in GitHub.
+
+The publish job has GitHub `contents: write` only so it can create the
+version tag and Release after crates.io succeeds. Checkout never persists
+that token, and the registry credential remains scoped to the publish step.
 
 For release hardening, every GitHub Action is pinned to an immutable commit,
 checkout does not persist GitHub credentials, and release archives are

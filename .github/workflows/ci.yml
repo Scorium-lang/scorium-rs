@@ -103,7 +103,7 @@ jobs:
         run: cargo run --locked -p scorium-embedding-example > /dev/null
 
   publish:
-    name: publish newer crates to crates.io
+    name: publish newer crates and create release
     needs: [check, audit, cli-smoke]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
@@ -111,7 +111,7 @@ jobs:
       group: crates-io-publish
       cancel-in-progress: false
     permissions:
-      contents: read
+      contents: write
       id-token: write
 
     steps:
@@ -149,3 +149,26 @@ jobs:
           for crate in $CRATES_TO_PUBLISH; do
             cargo publish --locked --no-verify -p "$crate"
           done
+
+      - name: Create version tag and GitHub Release
+        if: steps.release.outputs.publish == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ steps.release.outputs.version }}
+        run: |
+          tag="v${RELEASE_VERSION}"
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "GitHub Release $tag already exists; skipping."
+            exit 0
+          fi
+
+          if tag_sha="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${tag}" --jq .object.sha 2>/dev/null)"; then
+            if [ "$tag_sha" != "$GITHUB_SHA" ]; then
+              echo "Refusing to release: $tag already points to $tag_sha, not $GITHUB_SHA." >&2
+              exit 1
+            fi
+            gh release create "$tag" --verify-tag --title "Scorium Rust $tag" --generate-notes
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "Scorium Rust $tag" --generate-notes
+          fi

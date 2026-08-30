@@ -141,6 +141,7 @@ def main() -> None:
 
     print(f"publish={'true' if pending else 'false'}")
     print(f"crates={' '.join(pending)}")
+    print(f"version={local}")
 
 
 if __name__ == "__main__":
