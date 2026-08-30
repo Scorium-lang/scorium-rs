@@ -52,16 +52,19 @@ All four must pass. The CI workflow enforces the same.
 
 All five public crates share the workspace version in `Cargo.toml`. Update
 that version, refresh the matching workspace package versions in
-`Cargo.lock`, and update the changelog, then merge or push the release commit
-to `main`. Once formatting, clippy, tests, the workspace build, and CLI smoke
-tests pass, CI compares the workspace version with every version already on
-crates.io. It publishes only crates whose workspace version is newer, in
-dependency order; equal versions are skipped and version downgrades fail. A
-separate RustSec audit must also pass before the publish job can start.
-After every pending crate publishes successfully, CI creates the matching
-`v<workspace-version>` Git tag and GitHub Release at the exact release commit.
-Documentation-only pushes and unchanged versions do not create tags or
-releases.
+`Cargo.lock`, and move the release notes into a non-empty
+`## [<workspace-version>] - YYYY-MM-DD` section in `CHANGELOG.md`, then merge
+or push the release commit to `main`. Once formatting, clippy, tests, the
+workspace build, and CLI smoke tests pass, CI compares the workspace version
+with every version already on crates.io. It publishes only crates whose
+workspace version is newer, in dependency order; equal versions are skipped
+and version downgrades fail. A separate RustSec audit must also pass before
+the publish job can start. After every pending crate publishes successfully,
+CI creates the matching `v<workspace-version>` Git tag and GitHub Release at
+the exact release commit. The GitHub Release body is copied from that
+version's changelog section; a missing or empty section fails release
+creation. Documentation-only pushes and unchanged versions do not create
+tags or releases.
 
 Publishing uses the crates.io API token stored in the GitHub Actions secret
 `SCORIUM`. The token must have publish access to:

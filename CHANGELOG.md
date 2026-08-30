@@ -9,6 +9,10 @@ versions.
 
 ## [Unreleased]
 
+### Changed
+- Future GitHub Release notes are copied from the matching version section of
+  this changelog.
+
 ## [0.1.1] - 2026-08-30
 
 ### Added
