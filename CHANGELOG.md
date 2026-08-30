@@ -9,9 +9,31 @@ versions.
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-08-30
+
+### Added
+- `scorium eval --json` prints the evaluated tree as tagged-value JSON,
+  using the same encoding as `scorium-spec`'s conformance fixtures
+  (`conformance/README.md`), instead of only the human-readable outline.
+- `scorium fmt --check` now prints a line diff of what would change, not
+  just that the file isn't formatted.
+
+### Fixed
+- Removed `scorium::include::cycle`, a diagnostic variant that was defined
+  but never actually raised anywhere in the evaluator --
+  `scorium::eval::include_cycle` is the real, only include-cycle code, as
+  `scorium-spec`'s diagnostics document already noted. Removed its stale
+  row from `docs/DIAGNOSTICS.md` too.
+
 ### Changed
 - Future GitHub Release notes are copied from the matching version section of
   this changelog.
+- `COMMERCIAL.md`'s reselling/redistribution wording now matches
+  `scorium-js`'s and `scorium-spec`'s (any Scorium package registry, not
+  just crates.io).
+- `docs/LANGUAGE.md`'s section numbering now matches `scorium-js`'s guide
+  exactly (Comments and formatting is `§11`, Security limitations is `§12`
+  in both).
 
 ## [0.1.2] - 2026-08-30
 
