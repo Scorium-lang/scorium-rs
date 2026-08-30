@@ -175,8 +175,9 @@ Only @fi3w0 publishes official Scorium releases; see
 | `scorium check file.scor` | Parse + evaluate; report diagnostics. |
 | `scorium parse file.scor` | Print the parsed syntax tree. |
 | `scorium fmt file.scor` | Format a file in place. |
-| `scorium fmt --check file.scor` | Exit non-zero if a file isn't formatted. |
+| `scorium fmt --check file.scor` | Exit non-zero + print a diff if unformatted. |
 | `scorium eval file.scor` | Print the evaluated configuration tree. |
+| `scorium eval file.scor --json` | ...or as tagged-value JSON. |
 
 `check` and `eval` run against a **generic** runtime: control flow,
 variables, arithmetic, includes, and `script { }` all work without a host,

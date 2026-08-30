@@ -33,7 +33,8 @@ change between minor versions.
 - Comments: `#`, `--`, and `--[[ ]]` block comments.
 
 ### Tooling
-- `scorium` CLI: `check`, `parse`, `fmt`, `fmt --check`, `eval`.
+- `scorium` CLI: `check`, `parse`, `fmt`, `fmt --check` (with a line diff),
+  `eval` (human-readable outline or `--json` tagged-value output).
 - Canonical formatter, idempotent by construction, comment-preserving (at
   the documented granularity).
 - Diagnostics through `miette`: spans, carets, typo suggestions.
@@ -73,10 +74,10 @@ These are not in this version. They are intended directions, not promises.
 ### Tooling
 - **LSP / language server** (hover, completion, go-to-definition, diagnostics
   in the editor).
-- **JSON output** for `parse` and `eval` (today they print human-readable
-  trees).
-- **A diff-based `fmt --check`** that shows what would change, not just that
-  it would.
+- **JSON output for `parse`** (today it prints the human-readable `Debug`
+  tree; `eval --json` already exists, but the AST has no established
+  cross-implementation JSON encoding to reuse the way conformance's
+  tagged-value scheme covers evaluated entries).
 
 ### Ecosystem
 - **More host functions** is the host's job, not Scorium's; a small
