@@ -2,6 +2,20 @@
 __pycache__/
 **/*.rs.bk
 *.pdb
-.idea/
-.omo/
+
+# Local agent tooling
 AGENTS.md
+CLAUDE.md
+.claude/
+.omo/
+
+# IDEs and editors
+.cursor/
+.fleet/
+.idea/
+.vscode/
+.zed/
+*.iml
+
+# OS metadata
+.DS_Store
