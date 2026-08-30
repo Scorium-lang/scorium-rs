@@ -63,9 +63,8 @@ After every pending crate publishes successfully, CI creates the matching
 Documentation-only pushes and unchanged versions do not create tags or
 releases.
 
-Publishing uses crates.io Trusted Publishing with GitHub Actions OIDC. Each
-of these crates must trust organization `Scorium-lang`, repository
-`scorium-rs`, and workflow file `ci.yml`:
+Publishing uses the crates.io API token stored in the GitHub Actions secret
+`SCORIUM`. The token must have publish access to:
 
 - `scorium-core`
 - `scorium-format`
@@ -73,11 +72,14 @@ of these crates must trust organization `Scorium-lang`, repository
 - `scorium-schema`
 - `scorium-cli`
 
-No long-lived crates.io API token is stored in GitHub.
+Use a crates.io token restricted to these five crates and give it the shortest
+practical expiry. Rotate it immediately if it may have been exposed. Never
+write the token into repository files, logs, command arguments, or artifacts.
 
 The publish job has GitHub `contents: write` only so it can create the
 version tag and Release after crates.io succeeds. Checkout never persists
-that token, and the registry credential remains scoped to the publish step.
+that GitHub token. The `SCORIUM` secret is injected only into the
+`cargo publish` step as `CARGO_REGISTRY_TOKEN`.
 
 For release hardening, every GitHub Action is pinned to an immutable commit
 and checkout does not persist GitHub credentials. The authenticated step uses

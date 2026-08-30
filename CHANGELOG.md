@@ -14,8 +14,9 @@ versions.
 ### Added
 - Package-specific READMEs for all five published crates, included in each
   crates.io archive.
-- Trusted crates.io publishing through GitHub Actions OIDC after formatting,
-  clippy, tests, build, CLI smoke tests, and a RustSec dependency audit pass.
+- Automated crates.io publishing through a crate-scoped GitHub Actions secret
+  after formatting, clippy, tests, build, CLI smoke tests, and a RustSec
+  dependency audit pass.
 - Automatic `v<workspace-version>` Git tags and GitHub Releases after every
   successful new-version publish.
 
