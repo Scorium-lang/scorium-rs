@@ -4,11 +4,15 @@
 //! Subcommands:
 //!
 //! ```text
-//! scorium check <file>        parse + evaluate; report diagnostics
-//! scorium parse <file>        print the parsed syntax tree
-//! scorium fmt <file>          format a file in place
-//! scorium fmt --check <file>  exit non-zero if a file isn't formatted
-//! scorium eval <file>         print the evaluated configuration tree
+//! scorium check <file>          parse + evaluate; report diagnostics
+//! scorium parse <file>          print the parsed syntax tree
+//! scorium fmt <file>            format a file in place
+//! scorium fmt --check <file>    exit non-zero if a file isn't formatted,
+//!                                printing a line diff of what would change
+//! scorium eval <file>           print the evaluated configuration tree
+//! scorium eval <file> --json    print it as tagged-value JSON instead,
+//!                                using the same encoding as scorium-spec's
+//!                                conformance fixtures (conformance/README.md)
 //! ```
 //!
 //! `check` and `eval` run against a *generic* runtime: no host functions
@@ -58,6 +62,10 @@ enum Command {
     Eval {
         /// Path to a `.scor` file.
         path: PathBuf,
+        /// Print tagged-value JSON (scorium-spec's conformance encoding)
+        /// instead of the human-readable outline.
+        #[arg(long)]
+        json: bool,
     },
 }
 
@@ -67,7 +75,7 @@ fn main() -> ExitCode {
         Command::Check { path } => run_check(&path),
         Command::Parse { path } => run_parse(&path),
         Command::Fmt { path, check } => run_fmt(&path, check),
-        Command::Eval { path } => run_eval(&path),
+        Command::Eval { path, json } => run_eval(&path, json),
     }
 }
 
@@ -169,6 +177,7 @@ fn run_fmt(path: &Path, check: bool) -> ExitCode {
             ExitCode::SUCCESS
         } else {
             eprintln!("{}: not formatted (run `scorium fmt {}` to fix)", path.display(), path.display());
+            print_format_diff(source.text(), &formatted);
             ExitCode::FAILURE
         }
     } else {
@@ -185,7 +194,7 @@ fn run_fmt(path: &Path, check: bool) -> ExitCode {
     }
 }
 
-fn run_eval(path: &Path) -> ExitCode {
+fn run_eval(path: &Path, json: bool) -> ExitCode {
     let source = match load(path) {
         Ok(s) => s,
         Err(code) => return code,
@@ -209,21 +218,135 @@ fn run_eval(path: &Path) -> ExitCode {
             for warning in &output.warnings {
                 eprintln!("warning: {warning}");
             }
-            print_entries(&output.entries, 0);
-            // Make it explicit that this is the generic tree: host-registered
-            // functions and schema validation are an embedding application's
-            // responsibility, not something the standalone CLI can provide.
-            eprintln!(
-                "(evaluated against the generic runtime: {} entries; host \
-                 functions and schema validation require an embedding application)",
-                output.entries.len()
-            );
+            if json {
+                let encoded = serde_json::json!({
+                    "type": "entries",
+                    "value": output.entries.iter().map(entry_to_json).collect::<Vec<_>>(),
+                });
+                println!("{}", serde_json::to_string_pretty(&encoded).expect("entries are always representable as JSON"));
+            } else {
+                print_entries(&output.entries, 0);
+                // Make it explicit that this is the generic tree: host-registered
+                // functions and schema validation are an embedding application's
+                // responsibility, not something the standalone CLI can provide.
+                eprintln!(
+                    "(evaluated against the generic runtime: {} entries; host \
+                     functions and schema validation require an embedding application)",
+                    output.entries.len()
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(err) => {
             eprintln!("{:?}", err.report());
             ExitCode::FAILURE
         }
+    }
+}
+
+/// Encodes an evaluated entry using the same tagged-value JSON scheme
+/// `scorium-spec`'s conformance fixtures use (`conformance/README.md`),
+/// so `scorium eval --json`'s output is directly comparable to a fixture's
+/// `expect` field rather than inventing a second, CLI-only encoding.
+fn entry_to_json(entry: &Entry) -> serde_json::Value {
+    match entry {
+        Entry::Leaf(leaf) => serde_json::json!({
+            "kind": "leaf",
+            "key": leaf.key,
+            "value": value_to_json(&leaf.value),
+        }),
+        Entry::Node(node) => serde_json::json!({
+            "kind": "node",
+            "name": node.name,
+            "header": node.header,
+            "children": node.children.iter().map(entry_to_json).collect::<Vec<_>>(),
+        }),
+        Entry::Include(inc) => serde_json::json!({
+            "kind": "include",
+            "path": inc.path,
+        }),
+        Entry::HostCall(call) => serde_json::json!({
+            "kind": "hostCall",
+            "name": call.name,
+            "args": call.args.iter().map(value_to_json).collect::<Vec<_>>(),
+            "result": call.result.as_ref().map(value_to_json),
+        }),
+    }
+}
+
+fn value_to_json(value: &Value) -> serde_json::Value {
+    match value {
+        Value::Int(n) => serde_json::json!({ "type": "int", "value": n.to_string() }),
+        Value::Float(f) => serde_json::json!({ "type": "float", "value": format_float(*f) }),
+        Value::Bool(b) => serde_json::json!({ "type": "bool", "value": b }),
+        Value::Nil => serde_json::json!({ "type": "nil" }),
+        Value::Str(s) => serde_json::json!({ "type": "string", "value": s }),
+        Value::Color(c) => serde_json::json!({
+            "type": "color",
+            "value": format!("#{:02X}{:02X}{:02X}{:02X}", c.r, c.g, c.b, c.a),
+        }),
+        Value::Duration(d) => serde_json::json!({
+            "type": "duration",
+            "value": format!("{}{}", format_float(d.amount), d.unit.suffix()),
+        }),
+        Value::List(items) => serde_json::json!({
+            "type": "list",
+            "value": items.iter().map(value_to_json).collect::<Vec<_>>(),
+        }),
+    }
+}
+
+/// Matches the fixed tokens `conformance/README.md`'s tagged-value encoding
+/// requires for the three floats native JSON numbers can't represent.
+fn format_float(f: f64) -> String {
+    if f.is_nan() {
+        "nan".to_string()
+    } else if f == f64::INFINITY {
+        "inf".to_string()
+    } else if f == f64::NEG_INFINITY {
+        "-inf".to_string()
+    } else {
+        f.to_string()
+    }
+}
+
+/// A minimal LCS-based line diff, formatted like a compact unified diff.
+/// Good enough for a config file's typical formatter changes (spacing,
+/// comment normalization) without pulling in a diff crate for one CLI flag.
+fn print_format_diff(original: &str, formatted: &str) {
+    let a: Vec<&str> = original.lines().collect();
+    let b: Vec<&str> = formatted.lines().collect();
+    let (n, m) = (a.len(), b.len());
+    if n.saturating_mul(m) > 4_000_000 {
+        eprintln!("(diff omitted: file too large)");
+        return;
+    }
+    let mut lcs = vec![vec![0usize; m + 1]; n + 1];
+    for i in (0..n).rev() {
+        for j in (0..m).rev() {
+            lcs[i][j] = if a[i] == b[j] { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    while i < n && j < m {
+        if a[i] == b[j] {
+            i += 1;
+            j += 1;
+        } else if lcs[i + 1][j] >= lcs[i][j + 1] {
+            println!("- {}", a[i]);
+            i += 1;
+        } else {
+            println!("+ {}", b[j]);
+            j += 1;
+        }
+    }
+    while i < n {
+        println!("- {}", a[i]);
+        i += 1;
+    }
+    while j < m {
+        println!("+ {}", b[j]);
+        j += 1;
     }
 }
 
