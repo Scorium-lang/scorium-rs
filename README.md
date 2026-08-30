@@ -1,5 +1,6 @@
 # Scorium
 
+[![crates.io](https://img.shields.io/crates/v/scorium-cli?style=flat-square&color=8EDDFF)](https://crates.io/crates/scorium-cli)
 [![Rust](https://img.shields.io/badge/Rust-000000?style=flat-square&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![Status](https://img.shields.io/badge/status-pre--1.0-8EDDFF?style=flat-square)](./docs/ROADMAP.md)
 [![Source Available](https://img.shields.io/badge/source-available-8EDDFF?style=flat-square)](./LICENSE)
