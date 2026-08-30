@@ -80,14 +80,6 @@ pub enum SyntaxError {
         #[label("expected more input after this")]
         span: Span,
     },
-
-    #[error("include cycle detected: {chain}")]
-    #[diagnostic(code(scorium::include::cycle))]
-    IncludeCycle {
-        chain: String,
-        #[label("this include closes the cycle")]
-        span: Span,
-    },
 }
 
 /// Attaches source text to a [`SyntaxError`] for rendering: prefer this

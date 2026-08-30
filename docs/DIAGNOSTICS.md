@@ -57,12 +57,6 @@ A diagnostic includes:
 | `scorium::parse::reserved_word` | A reserved word used as a node name. |
 | `scorium::parse::unexpected_eof` | Input ended before a construct was complete. |
 
-## Include (parser-level, `scorium::include`)
-
-| Code | Meaning |
-| --- | --- |
-| `scorium::include::cycle` | An include chain closed back on itself. |
-
 ## Evaluator (`scorium::eval`)
 
 | Code | Meaning |
