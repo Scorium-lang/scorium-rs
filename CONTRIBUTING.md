@@ -79,13 +79,13 @@ The publish job has GitHub `contents: write` only so it can create the
 version tag and Release after crates.io succeeds. Checkout never persists
 that token, and the registry credential remains scoped to the publish step.
 
-For release hardening, every GitHub Action is pinned to an immutable commit,
-checkout does not persist GitHub credentials, and release archives are
-prepared before crates.io issues the short-lived publishing credential. The
-authenticated step uses Cargo's `--no-verify` option because compilation,
-tests, locked dependency checks, and package preparation have already passed;
-this prevents dependency build scripts from running while the publishing
-credential is present.
+For release hardening, every GitHub Action is pinned to an immutable commit
+and checkout does not persist GitHub credentials. The authenticated step uses
+Cargo's `--no-verify` option because compilation, tests, and locked dependency
+checks have already passed; this prevents dependency build scripts from
+running while the publishing credential is present. CI publishes in
+dependency order and waits for each new crate version to appear in crates.io's
+public sparse index before publishing the next dependent crate.
 
 ## Code quality expectations
 
