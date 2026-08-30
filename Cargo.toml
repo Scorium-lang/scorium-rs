@@ -10,7 +10,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license-file = "LICENSE"
 repository = "https://github.com/Scorium-lang/scorium-rs"
@@ -18,10 +18,10 @@ authors = ["fi3w0"]
 rust-version = "1.75"
 
 [workspace.dependencies]
-scorium-core = { path = "crates/scorium-core", version = "0.1.0" }
-scorium-lua = { path = "crates/scorium-lua", version = "0.1.0" }
-scorium-schema = { path = "crates/scorium-schema", version = "0.1.0" }
-scorium-format = { path = "crates/scorium-format", version = "0.1.0" }
+scorium-core = { path = "crates/scorium-core", version = "0.1.1" }
+scorium-lua = { path = "crates/scorium-lua", version = "0.1.1" }
+scorium-schema = { path = "crates/scorium-schema", version = "0.1.1" }
+scorium-format = { path = "crates/scorium-format", version = "0.1.1" }
 miette = { version = "7", features = ["fancy"] }
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }

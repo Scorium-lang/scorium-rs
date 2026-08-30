@@ -9,6 +9,23 @@ versions.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-08-30
+
+### Added
+- Package-specific READMEs for all five published crates, included in each
+  crates.io archive.
+- Trusted crates.io publishing through GitHub Actions OIDC after formatting,
+  clippy, tests, build, CLI smoke tests, and a RustSec dependency audit pass.
+- Automatic `v<workspace-version>` Git tags and GitHub Releases after every
+  successful new-version publish.
+
+### Changed
+- Repository and package metadata now use the canonical
+  `Scorium-lang/scorium-rs` URL.
+- Release workflows pin third-party actions to immutable commits, avoid
+  persisted checkout credentials and dependency build scripts during
+  publishing, and wait for registry-index propagation between crates.
+
 ## [0.1.0] - 2026-08-08
 
 ### Added
@@ -64,5 +81,6 @@ versions.
 - Scorium is source-available under PolyForm Strict 1.0.0 and is **not**
   OSI-approved open source. See `docs/LICENSING.md`.
 
-[Unreleased]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Scorium-lang/scorium-rs/releases/tag/v0.1.0
