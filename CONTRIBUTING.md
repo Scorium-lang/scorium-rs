@@ -41,12 +41,34 @@ Before submitting, run from the repository root:
 
 ```bash
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace --all-features
-cargo build --workspace --all-features
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+cargo test --locked --workspace --all-features
+cargo build --locked --workspace --all-features
 ```
 
 All four must pass. The CI workflow enforces the same.
+
+## Maintainer release process
+
+All five public crates share the workspace version in `Cargo.toml`. Update
+that version, refresh the matching workspace package versions in
+`Cargo.lock`, and update the changelog, then merge or push the release commit
+to `main`. Once formatting, clippy, tests, the workspace build, and CLI smoke
+tests pass, CI compares the workspace version with every version already on
+crates.io. It publishes only crates whose workspace version is newer, in
+dependency order; equal versions are skipped and version downgrades fail.
+
+Publishing uses crates.io Trusted Publishing with GitHub Actions OIDC. Each
+of these crates must trust organization `Scorium-lang`, repository
+`scorium-rs`, and workflow file `ci.yml`:
+
+- `scorium-core`
+- `scorium-format`
+- `scorium-lua`
+- `scorium-schema`
+- `scorium-cli`
+
+No long-lived crates.io API token is stored in GitHub.
 
 ## Code quality expectations
 
