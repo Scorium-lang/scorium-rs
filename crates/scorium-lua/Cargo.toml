@@ -1,6 +1,7 @@
 [package]
 name = "scorium-lua"
 description = "Sandboxed Lua-powered evaluation runtime for Scorium: expressions, control flow, and includes."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true

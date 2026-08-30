@@ -1,6 +1,7 @@
 [package]
 name = "scorium-schema"
 description = "Schema definitions and validation for Scorium configuration documents."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true

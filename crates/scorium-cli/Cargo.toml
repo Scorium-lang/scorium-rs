@@ -1,6 +1,7 @@
 [package]
 name = "scorium-cli"
 description = "The `scorium` command-line tool: check, fmt, parse, and eval for .scor files."
+readme = "README.md"
 version.workspace = true
 edition.workspace = true
 license-file.workspace = true
