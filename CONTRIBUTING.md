@@ -56,7 +56,8 @@ that version, refresh the matching workspace package versions in
 to `main`. Once formatting, clippy, tests, the workspace build, and CLI smoke
 tests pass, CI compares the workspace version with every version already on
 crates.io. It publishes only crates whose workspace version is newer, in
-dependency order; equal versions are skipped and version downgrades fail.
+dependency order; equal versions are skipped and version downgrades fail. A
+separate RustSec audit must also pass before the publish job can start.
 
 Publishing uses crates.io Trusted Publishing with GitHub Actions OIDC. Each
 of these crates must trust organization `Scorium-lang`, repository
@@ -69,6 +70,14 @@ of these crates must trust organization `Scorium-lang`, repository
 - `scorium-cli`
 
 No long-lived crates.io API token is stored in GitHub.
+
+For release hardening, every GitHub Action is pinned to an immutable commit,
+checkout does not persist GitHub credentials, and release archives are
+prepared before crates.io issues the short-lived publishing credential. The
+authenticated step uses Cargo's `--no-verify` option because compilation,
+tests, locked dependency checks, and package preparation have already passed;
+this prevents dependency build scripts from running while the publishing
+credential is present.
 
 ## Code quality expectations
 
