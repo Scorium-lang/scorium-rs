@@ -13,7 +13,7 @@ members = [
 version = "0.1.0"
 edition = "2021"
 license-file = "LICENSE"
-repository = "https://github.com/Fi3w0/Scorium"
+repository = "https://github.com/Scorium-lang/scorium-rs"
 authors = ["fi3w0"]
 rust-version = "1.75"
 

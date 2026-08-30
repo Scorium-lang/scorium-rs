@@ -64,5 +64,5 @@ versions.
 - Scorium is source-available under PolyForm Strict 1.0.0 and is **not**
   OSI-approved open source. See `docs/LICENSING.md`.
 
-[Unreleased]: https://github.com/Fi3w0/Scorium/compare/v0.1.0...HEAD
-[0.1.0]: https://github.com/Fi3w0/Scorium/releases/tag/v0.1.0
+[Unreleased]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Scorium-lang/scorium-rs/releases/tag/v0.1.0
