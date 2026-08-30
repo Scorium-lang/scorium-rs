@@ -52,7 +52,8 @@ the first three sections (nodes and leaves, values, variables).
 8. [Includes](#8-includes)
 9. [Scripts](#9-scripts)
 10. [Host APIs](#10-host-apis)
-11. [Security limitations](#11-security-limitations)
+11. [Comments and formatting](#11-comments-and-formatting)
+12. [Security limitations](#12-security-limitations)
 
 ---
 
@@ -436,7 +437,7 @@ does not understand Lua syntax, so it preserves the body byte-for-byte.
 `script` blocks run with `math`, `string`, and `table` only. There is no
 `io`, no `os`, no `package`, no `debug`, no process spawning, no filesystem
 access, no networking, no dynamic native-module loading, and no unrestricted
-environment-variable access. See [Security limitations](#11-security-limitations).
+environment-variable access. See [Security limitations](#12-security-limitations).
 
 ---
 
@@ -459,23 +460,7 @@ application; the standalone `scorium` CLI attaches none. See
 
 ---
 
-## 11. Security limitations
-
-Scorium is sandboxed by design:
-
-- `script { }` exposes only `math`, `string`, `table`.
-- No file, process, network, or unrestricted environment-variable access.
-- Loop iterations and Lua instructions are bounded.
-- Includes obey the host's include policy.
-
-Anything beyond that -- reading a file, spawning a process, calling out to
-the OS -- is a **capability the host must explicitly grant**. A plain
-`.scor` file cannot grant itself anything. See
-[SECURITY.md](./SECURITY.md) for the full model.
-
----
-
-## Comments
+## 11. Comments and formatting
 
 ```scor
 # a comment
@@ -505,3 +490,19 @@ dropped by the formatter. Line comments (`#` and `--`) are normalized to
 `#`; block comments (`--[[ ]]`) are kept as written.
 
 This is a known limitation, documented rather than hidden.
+
+---
+
+## 12. Security limitations
+
+Scorium is sandboxed by design:
+
+- `script { }` exposes only `math`, `string`, `table`.
+- No file, process, network, or unrestricted environment-variable access.
+- Loop iterations and Lua instructions are bounded.
+- Includes obey the host's include policy.
+
+Anything beyond that -- reading a file, spawning a process, calling out to
+the OS -- is a **capability the host must explicitly grant**. A plain
+`.scor` file cannot grant itself anything. See
+[SECURITY.md](./SECURITY.md) for the full model.

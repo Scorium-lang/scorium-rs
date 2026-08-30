@@ -236,7 +236,7 @@ let wide = format_with(&doc, &FormatOptions { indent_width: 2 });
 
 `script { }` bodies are reproduced byte-for-byte (this crate does not
 understand Lua syntax). Comment preservation is documented in
-[LANGUAGE.md](./LANGUAGE.md#comments).
+[LANGUAGE.md](./LANGUAGE.md#11-comments-and-formatting).
 
 ---
 
