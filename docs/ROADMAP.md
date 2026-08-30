@@ -8,10 +8,11 @@ not exist yet.
 
 ## Status
 
-The language core, the sandboxed evaluator, the schema validator, and the
-canonical formatter are implemented and tested. The CLI (`check`, `parse`,
-`fmt`, `eval`) ships. This is a real, compiling, embeddable foundation -- but
-it is pre-1.0, and the public API may change between minor versions.
+The stable Scorium language contract is `0.2.0`, and this implementation
+passes all 34 shared conformance fixtures. The language core, sandboxed
+evaluator, schema validator, canonical formatter, and CLI (`check`, `parse`,
+`fmt`, `eval`) ship. The Rust crates are pre-1.0, so their public APIs may
+change between minor versions.
 
 ---
 
@@ -36,6 +37,8 @@ it is pre-1.0, and the public API may change between minor versions.
 - Canonical formatter, idempotent by construction, comment-preserving (at
   the documented granularity).
 - Diagnostics through `miette`: spans, carets, typo suggestions.
+- An offline shared-spec conformance runner covering 34/34 stable `0.2.0`
+  fixtures.
 
 ### Integration
 - `scorium-core` (parse, AST, values), `scorium-lua` (sandboxed runtime),
@@ -74,7 +77,6 @@ These are not in this version. They are intended directions, not promises.
   trees).
 - **A diff-based `fmt --check`** that shows what would change, not just that
   it would.
-- **Snapshot / golden tests harness** shared across crates.
 
 ### Ecosystem
 - **More host functions** is the host's job, not Scorium's; a small

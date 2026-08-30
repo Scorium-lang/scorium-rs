@@ -14,3 +14,7 @@ scorium-core = { workspace = true }
 mlua = { workspace = true }
 miette = { workspace = true }
 thiserror = { workspace = true }
+
+[dev-dependencies]
+scorium-format = { workspace = true }
+serde_json = { workspace = true }

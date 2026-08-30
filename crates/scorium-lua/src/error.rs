@@ -32,6 +32,13 @@ pub enum EvalErrorKind {
         span: Span,
     },
 
+    #[error("`return` is only valid inside a Scorium function")]
+    #[diagnostic(code(scorium::eval::return_outside_function))]
+    ReturnOutsideFunction {
+        #[label("no function is active")]
+        span: Span,
+    },
+
     #[error("division by zero")]
     #[diagnostic(code(scorium::eval::division_by_zero))]
     DivisionByZero {

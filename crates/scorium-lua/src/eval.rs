@@ -121,6 +121,9 @@ impl<'rt> Evaluator<'rt> {
                 Ok(Flow::Normal)
             }
             ItemKind::Return(r) => {
+                if self.function_call_depth == 0 {
+                    return Err(self.err(EvalErrorKind::ReturnOutsideFunction { span: item.span }));
+                }
                 let v = match &r.value {
                     Some(e) => Some(self.eval_expr(e)?),
                     None => None,
@@ -131,10 +134,7 @@ impl<'rt> Evaluator<'rt> {
                 self.exec_script(s, item.span)?;
                 Ok(Flow::Normal)
             }
-            ItemKind::Include(inc) => {
-                self.exec_include(inc, item.span)?;
-                Ok(Flow::Normal)
-            }
+            ItemKind::Include(inc) => self.exec_include(inc, item.span),
             ItemKind::Call(expr) => self.exec_call_stmt(expr, item.span),
         }
     }
@@ -150,7 +150,10 @@ impl<'rt> Evaluator<'rt> {
         self.scope.pop();
         self.scope.exit_node_body();
         let children = self.sinks.pop().unwrap_or_default();
-        result?;
+        let flow = result?;
+        if matches!(flow, Flow::Return(_)) {
+            return Ok(flow);
+        }
         self.emit(Entry::Node(NodeEntry {
             name: node.name.clone(),
             name_span: node.name_span,
@@ -306,7 +309,7 @@ impl<'rt> Evaluator<'rt> {
             .map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))
     }
 
-    fn exec_include(&mut self, inc: &IncludeStmt, span: Span) -> Result<(), EvalError> {
+    fn exec_include(&mut self, inc: &IncludeStmt, span: Span) -> Result<Flow, EvalError> {
         let options = self.runtime.options();
         if !options.include_policy.enabled {
             return Err(self.err(EvalErrorKind::IncludesDisabled { span }));
@@ -356,8 +359,7 @@ impl<'rt> Evaluator<'rt> {
         self.source = prev_source;
         self.base_dir = prev_dir;
 
-        flow?;
-        Ok(())
+        flow
     }
 
     fn exec_call_stmt(&mut self, expr: &Expr, span: Span) -> Result<Flow, EvalError> {

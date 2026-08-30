@@ -164,6 +164,49 @@ fn function_definition_and_call() {
 }
 
 #[test]
+fn return_outside_a_function_is_an_error() {
+    let kind = eval_err("return 1");
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::ReturnOutsideFunction { .. }), "{kind:?}");
+}
+
+#[test]
+fn return_inside_a_nested_node_exits_the_function_without_emitting_the_node() {
+    let entries = eval(
+        r#"
+        fn answer() {
+            discarded {
+                return 7
+                unreachable = true
+            }
+            unreachable = true
+        }
+        result = answer()
+        "#,
+    );
+
+    assert_eq!(leaf(&entries, "result"), &Value::Int(7));
+    assert!(!entries.iter().any(|entry| matches!(entry, Entry::Node(node) if node.name == "discarded")));
+    assert!(!entries.iter().any(|entry| matches!(entry, Entry::Leaf(leaf) if leaf.key == "unreachable")));
+}
+
+#[test]
+fn return_inside_an_include_exits_the_active_function() {
+    let dir = std::env::temp_dir().join(format!("scorium-test-include-return-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("create fixture directory");
+    std::fs::write(dir.join("return.scor"), "return 9\nunreachable = true\n").expect("write included fixture");
+
+    let source =
+        Source::new("<test>", "fn answer() {\n    include \"return.scor\"\n    unreachable = true\n}\nresult = answer()");
+    let document = scorium_core::parse(&source).expect("parse should succeed");
+    let runtime = Runtime::new().expect("sandbox init");
+    let output = runtime.evaluate(&document, &source, &dir).expect("evaluation should succeed");
+    std::fs::remove_dir_all(&dir).expect("remove fixture directory");
+
+    assert_eq!(leaf(&output.entries, "result"), &Value::Int(9));
+    assert!(!output.entries.iter().any(|entry| matches!(entry, Entry::Leaf(leaf) if leaf.key == "unreachable")));
+}
+
+#[test]
 fn leaf_key_matching_a_fn_parameter_still_emits_a_leaf() {
     // `port` is both the fn's parameter name and a leaf key -- the leaf
     // must win here, not a silent no-op self-reassignment.

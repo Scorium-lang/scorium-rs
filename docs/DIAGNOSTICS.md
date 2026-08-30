@@ -70,6 +70,7 @@ A diagnostic includes:
 | `scorium::eval::undefined_interpolation` | `$name` in a bare string names no defined variable. Suggests `@name = ...`. |
 | `scorium::eval::unknown_function` | A call to a name that is neither a host function nor a Scorium `fn`. |
 | `scorium::eval::type_error` | An operand had the wrong type for the operation. |
+| `scorium::eval::return_outside_function` | `return` was used when no Scorium function was active. |
 | `scorium::eval::division_by_zero` | Division or modulo by zero. |
 | `scorium::eval::arithmetic_overflow` | Integer arithmetic exceeded the supported 64-bit range. |
 | `scorium::eval::includes_disabled` | `include` used while the host disabled includes. |

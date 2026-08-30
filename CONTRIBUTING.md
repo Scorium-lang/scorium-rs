@@ -48,6 +48,10 @@ cargo build --locked --workspace --all-features
 
 All four must pass. The CI workflow enforces the same.
 
+The workspace test command also runs all 34 vendored stable Scorium `0.2.0`
+conformance fixtures. Set `SCORIUM_SPEC_FIXTURES` to a specification
+checkout's `conformance/v0.2.0` directory to test that corpus instead.
+
 ## Maintainer release process
 
 All five public crates share the workspace version in `Cargo.toml`. Update
@@ -110,8 +114,10 @@ public sparse index before publishing the next dependent crate.
 ## Tests
 
 Tests live alongside the code (`crates/*/tests/`) and as a doctest in
-`scorium-schema`. Use the fixture files under `tests/fixtures/` for readable
-integration tests. When you add a feature, add a test that fails without it.
+`scorium-schema`. Crate-specific fixtures are under `tests/fixtures/`; the
+shared language corpus is under
+`crates/scorium-lua/tests/fixtures/conformance/v0.2.0/`. When you add a
+feature, add a test that fails without it.
 
 ## Commit messages and history
 

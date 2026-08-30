@@ -5,6 +5,9 @@ documents what is **implemented**, not what is planned; deferred features are
 listed explicitly at the end. Where this document and the parser disagree,
 the parser is correct -- please open an issue.
 
+It corresponds to the stable Scorium language contract `0.2.0`, verified by
+the shared 34-fixture conformance corpus.
+
 The notation is extended-BNF-ish, written for readability rather than
 formality. `{ x }` means zero or more; `[ x ]` means optional; alternatives
 are separated by `|`.
@@ -156,9 +159,11 @@ script_block ::= 'script' '{' raw_lua_text '}'
 call_stmt  ::= expr_call                # a call used as a statement
 ```
 
-A `fn` body is ordinary Scorium items, not Lua. `return` exits the function
-and may carry a value. A `script { }` body is raw Lua text handed verbatim to
-the sandboxed runtime -- it is not transpiled and is never reformatted.
+A `fn` body is ordinary Scorium items, not Lua. `return` exits the function,
+even from a nested node or included file, and may carry a value. A `return`
+with no active function is an evaluation error. A `script { }` body is raw
+Lua text handed verbatim to the sandboxed runtime -- it is not transpiled and
+is never reformatted.
 
 ### Includes
 

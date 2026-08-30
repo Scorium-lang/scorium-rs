@@ -4,6 +4,9 @@ Scorium is a readable, programmable configuration framework. It keeps
 ordinary configuration declarative while allowing Lua-powered expressions,
 conditions, loops, and functions when static data is not enough.
 
+This guide documents the stable Scorium language contract `0.2.0`. The Rust
+implementation verifies it against all 34 shared conformance fixtures.
+
 > Simple configuration for beginners. Programmable configuration for
 > advanced users.
 
@@ -384,6 +387,10 @@ fn double(x) {
 }
 total = double(5)
 ```
+
+`return` propagates through nested control-flow, node, and include bodies to
+the active function. Using it when no Scorium function is active is an error
+with code `scorium::eval::return_outside_function`.
 
 ---
 

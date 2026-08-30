@@ -13,6 +13,12 @@ Scorium is a readable, programmable configuration framework. It keeps
 ordinary configuration declarative while allowing Lua-powered expressions,
 conditions, loops, and functions when static data is not enough.
 
+This implementation targets the stable Scorium language contract `0.2.0`
+and passes all 34 shared conformance fixtures. `scorium-rs` is the native
+Rust implementation, alongside peer implementations for other host
+languages; the specification and fixtures define compatibility, not any one
+implementation.
+
 > Simple configuration for beginners. Programmable configuration for
 > advanced users.
 
@@ -207,11 +213,11 @@ is in [docs/EMBEDDING.md](./docs/EMBEDDING.md).
 
 ## Status
 
-The language core, the sandboxed evaluator, the schema validator, the
-canonical formatter, and the CLI are implemented and tested. This is a real,
-compiling, embeddable foundation, but it is pre-1.0 and the public API may
-change. See [docs/ROADMAP.md](./docs/ROADMAP.md) for what is planned and what
-is deferred.
+The language core, sandboxed evaluator, schema validator, canonical
+formatter, and CLI are implemented and tested. Scorium language `0.2.0` is a
+stable contract and this implementation passes its 34/34 shared fixtures.
+The Rust crates remain pre-1.0, so their public APIs may change. See
+[docs/ROADMAP.md](./docs/ROADMAP.md) for what is planned and what is deferred.
 
 ## Documentation
 

@@ -13,6 +13,24 @@ versions.
 - Future GitHub Release notes are copied from the matching version section of
   this changelog.
 
+## [0.1.2] - 2026-08-30
+
+### Added
+- A native Rust runner for all 34 stable Scorium `0.2.0` conformance fixtures,
+  covering values, evaluation, diagnostics, formatting, and sandbox limits.
+- The stable conformance corpus is vendored for deterministic offline CI runs,
+  with an environment-variable override for testing a specification checkout.
+
+### Changed
+- Documentation now identifies Scorium `0.2.0` as the supported stable
+  language contract.
+
+### Fixed
+- Reject `return` outside a Scorium function with the stable
+  `scorium::eval::return_outside_function` diagnostic.
+- Propagate function returns through nested node and include bodies without
+  emitting a partially evaluated node.
+
 ## [0.1.1] - 2026-08-30
 
 ### Added
@@ -86,6 +104,7 @@ versions.
 - Scorium is source-available under PolyForm Strict 1.0.0 and is **not**
   OSI-approved open source. See `docs/LICENSING.md`.
 
-[Unreleased]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Scorium-lang/scorium-rs/releases/tag/v0.1.0
