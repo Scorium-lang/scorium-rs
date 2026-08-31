@@ -2,8 +2,11 @@
 //! same shape one level down for `NodeSchema`.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use crate::types::ValueType;
+
+pub type HeaderValidator = Arc<dyn Fn(Option<&str>) -> Result<(), String> + Send + Sync>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DuplicateKeyPolicy {
@@ -27,6 +30,7 @@ pub struct NodeSchema {
     pub(crate) children: HashMap<String, NodeSchema>,
     pub(crate) allow_unknown_keys: bool,
     pub(crate) duplicate_key_policy: DuplicateKeyPolicy,
+    pub(crate) header_validator: Option<HeaderValidator>,
 }
 
 impl NodeSchema {
@@ -53,6 +57,7 @@ impl NodeSchemaBuilder {
                 children: HashMap::new(),
                 allow_unknown_keys: false,
                 duplicate_key_policy: DuplicateKeyPolicy::Error,
+                header_validator: None,
             },
         }
     }
@@ -82,6 +87,11 @@ impl NodeSchemaBuilder {
 
     pub fn duplicate_key_policy(mut self, policy: DuplicateKeyPolicy) -> Self {
         self.inner.duplicate_key_policy = policy;
+        self
+    }
+
+    pub fn header(mut self, validator: impl Fn(Option<&str>) -> Result<(), String> + Send + Sync + 'static) -> Self {
+        self.inner.header_validator = Some(Arc::new(validator));
         self
     }
 

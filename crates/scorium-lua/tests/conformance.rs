@@ -6,10 +6,11 @@ use miette::Diagnostic;
 use scorium_core::entry::Entry;
 use scorium_core::{DurationUnit, Source, Value};
 use scorium_lua::{Runtime, RuntimeOptions};
+use scorium_schema::{DuplicateKeyPolicy, NodeSchema, NodeSchemaBuilder, Schema, SchemaBuilder, SchemaErrorKind, ValueType};
 use serde_json::Value as Json;
 
-const VERSION: &str = "v0.2.0";
-const EXPECTED_FIXTURES: usize = 34;
+const VERSION: &str = "v0.2.1";
+const EXPECTED_FIXTURES: usize = 56;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TempFixtureDir(PathBuf);
@@ -30,10 +31,10 @@ impl Drop for TempFixtureDir {
 }
 
 #[test]
-fn stable_v0_2_0_conformance_corpus() {
+fn stable_v0_2_1_conformance_corpus() {
     let root = fixture_root();
     let mut fixture_paths = Vec::new();
-    for category in ["values", "evaluation", "diagnostics", "formatter", "sandbox"] {
+    for category in ["values", "evaluation", "diagnostics", "formatter", "sandbox", "schema"] {
         let mut paths = fs::read_dir(root.join(category))
             .unwrap_or_else(|error| panic!("read {}: {error}", root.join(category).display()))
             .map(|entry| entry.expect("read fixture path").path())
@@ -54,7 +55,7 @@ fn stable_v0_2_0_conformance_corpus() {
 
     assert!(
         failures.is_empty(),
-        "Scorium 0.2.0 conformance failed ({}/{} passed):\n{}",
+        "Scorium 0.2.1 conformance failed ({}/{} passed):\n{}",
         EXPECTED_FIXTURES - failures.len(),
         EXPECTED_FIXTURES,
         failures.join("\n")
@@ -72,8 +73,16 @@ fn run_fixture(path: &Path) -> Result<(), String> {
     let fixture: Json = serde_json::from_str(&text).map_err(|error| error.to_string())?;
     let name = string_field(&fixture, "name")?;
 
+    if skip_for_capabilities(&fixture, &["lua"]) {
+        return Ok(());
+    }
+
     if fixture.get("input").is_some() {
         return run_formatter_fixture(&fixture).map_err(|error| format!("{name}: {error}"));
+    }
+
+    if fixture.get("schema").is_some() {
+        return run_schema_fixture(&fixture).map_err(|error| format!("{name}: {error}"));
     }
 
     let actual = evaluate_fixture(&fixture)?;
@@ -161,6 +170,14 @@ fn runtime_options(value: Option<&Json>) -> Result<RuntimeOptions, String> {
     let Some(value) = value else { return Ok(options) };
     let object = value.as_object().ok_or("options must be an object")?;
     for (key, value) in object {
+        if key == "includes_enabled" {
+            options.include_policy.enabled = value.as_bool().ok_or("includes_enabled must be a boolean")?;
+            continue;
+        }
+        if key == "allow_parent_traversal" {
+            options.include_policy.allow_parent_traversal = value.as_bool().ok_or("allow_parent_traversal must be a boolean")?;
+            continue;
+        }
         let number = value.as_u64().ok_or_else(|| format!("option {key} must be a non-negative integer"))?;
         match key.as_str() {
             "max_loop_iterations" => options.max_loop_iterations = number,
@@ -175,6 +192,172 @@ fn runtime_options(value: Option<&Json>) -> Result<RuntimeOptions, String> {
         }
     }
     Ok(options)
+}
+
+fn skip_for_capabilities(fixture: &Json, capabilities: &[&str]) -> bool {
+    let has = |name: &str| capabilities.contains(&name);
+    fixture
+        .get("requires")
+        .and_then(Json::as_array)
+        .is_some_and(|items| items.iter().filter_map(Json::as_str).any(|name| !has(name)))
+        || fixture.get("excludes").and_then(Json::as_array).is_some_and(|items| items.iter().filter_map(Json::as_str).any(has))
+}
+
+fn run_schema_fixture(fixture: &Json) -> Result<(), String> {
+    let source = Source::new("<schema-fixture>", string_field(fixture, "source")?);
+    let document = scorium_core::parse(&source).map_err(|error| format!("parse failed: {error}"))?;
+    let runtime = Runtime::new().map_err(|error| format!("initialize runtime: {error}"))?;
+    let entries = runtime
+        .evaluate(&document, &source, Path::new("."))
+        .map_err(|error| format!("evaluation failed: {}", error.kind))?
+        .entries;
+
+    let description = fixture.get("schema").and_then(Json::as_object).ok_or("schema must be an object")?;
+    let mut builder = Schema::builder();
+    if description.get("allow_unknown_nodes").and_then(Json::as_bool).unwrap_or(false) {
+        builder = builder.allow_unknown_nodes(true);
+    }
+    builder = add_schema_keys(builder, description.get("root_keys"))?;
+    if let Some(nodes) = description.get("nodes").and_then(Json::as_object) {
+        let mut names = nodes.keys().collect::<Vec<_>>();
+        names.sort();
+        for name in names {
+            builder = builder.node(name, build_node_schema(&nodes[name])?);
+        }
+    }
+    let result = builder.build().validate(&entries);
+    if fixture.get("expect_valid").and_then(Json::as_bool) == Some(true) {
+        return if result.is_valid() { Ok(()) } else { Err(format!("expected valid schema result, got {:?}", result.errors)) };
+    }
+
+    let expected = fixture.get("expect_errors").and_then(Json::as_array).ok_or("expect_errors must be an array")?;
+    if result.errors.len() != expected.len() {
+        return Err(format!("expected {} schema errors, got {}: {:?}", expected.len(), result.errors.len(), result.errors));
+    }
+    for (index, (actual, expected)) in result.errors.iter().zip(expected).enumerate() {
+        let fields = schema_error_fields(actual);
+        let expected_code = string_field(expected, "code")?;
+        if fields.0 != expected_code
+            || expected.get("node").and_then(Json::as_str).is_some_and(|value| fields.1 != Some(value))
+            || expected.get("key").and_then(Json::as_str).is_some_and(|value| fields.2 != Some(value))
+            || expected.get("suggestion").and_then(Json::as_str).is_some_and(|value| fields.3 != Some(value))
+        {
+            return Err(format!("schema error {index} mismatch: expected {expected}, got {actual:?}"));
+        }
+    }
+    Ok(())
+}
+
+trait SchemaBuilderLike: Sized {
+    fn add_key(self, name: &str, value_type: ValueType, required: bool) -> Self;
+}
+
+impl SchemaBuilderLike for SchemaBuilder {
+    fn add_key(self, name: &str, value_type: ValueType, required: bool) -> Self {
+        if required {
+            self.required_key(name, value_type)
+        } else {
+            self.key(name, value_type)
+        }
+    }
+}
+
+impl SchemaBuilderLike for NodeSchemaBuilder {
+    fn add_key(self, name: &str, value_type: ValueType, required: bool) -> Self {
+        if required {
+            self.required_key(name, value_type)
+        } else {
+            self.key(name, value_type)
+        }
+    }
+}
+
+fn add_schema_keys<T: SchemaBuilderLike>(mut builder: T, value: Option<&Json>) -> Result<T, String> {
+    let Some(keys) = value.and_then(Json::as_object) else { return Ok(builder) };
+    let mut names = keys.keys().collect::<Vec<_>>();
+    names.sort();
+    for name in names {
+        let key = keys[name].as_object().ok_or("schema key must be an object")?;
+        let value_type = schema_value_type(key.get("type").ok_or("schema key needs type")?)?;
+        let required = key.get("required").and_then(Json::as_bool).ok_or("schema key required must be a boolean")?;
+        builder = builder.add_key(name, value_type, required);
+    }
+    Ok(builder)
+}
+
+fn build_node_schema(value: &Json) -> Result<NodeSchema, String> {
+    let object = value.as_object().ok_or("schema node must be an object")?;
+    let mut builder = NodeSchema::builder();
+    if object.get("allow_unknown_keys").and_then(Json::as_bool).unwrap_or(false) {
+        builder = builder.allow_unknown_keys(true);
+    }
+    let duplicate_policy = match object.get("duplicate_key_policy").and_then(Json::as_str).unwrap_or("error") {
+        "error" => DuplicateKeyPolicy::Error,
+        "first-wins" => DuplicateKeyPolicy::FirstWins,
+        "last-wins" => DuplicateKeyPolicy::LastWins,
+        other => return Err(format!("unknown duplicate policy {other}")),
+    };
+    builder = builder.duplicate_key_policy(duplicate_policy);
+    if let Some(headers) = object.get("allowed_headers").and_then(Json::as_array) {
+        let allowed = headers
+            .iter()
+            .map(|header| {
+                if header.is_null() {
+                    Ok(None)
+                } else {
+                    header.as_str().map(|value| Some(value.to_string())).ok_or("header must be a string or null")
+                }
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        builder = builder.header(move |header| {
+            if allowed.iter().any(|candidate| candidate.as_deref() == header) {
+                Ok(())
+            } else {
+                Err("header is not allowed by the fixture".into())
+            }
+        });
+    }
+    builder = add_schema_keys(builder, object.get("keys"))?;
+    if let Some(nodes) = object.get("nodes").and_then(Json::as_object) {
+        let mut names = nodes.keys().collect::<Vec<_>>();
+        names.sort();
+        for name in names {
+            builder = builder.node(name, build_node_schema(&nodes[name])?);
+        }
+    }
+    Ok(builder.build())
+}
+
+fn schema_value_type(value: &Json) -> Result<ValueType, String> {
+    if let Some(name) = value.as_str() {
+        return match name {
+            "any" => Ok(ValueType::Any),
+            "boolean" => Ok(ValueType::Boolean),
+            "color" => Ok(ValueType::Color),
+            "duration" => Ok(ValueType::Duration),
+            "float" => Ok(ValueType::Float),
+            "integer" => Ok(ValueType::Integer),
+            "string" => Ok(ValueType::String),
+            other => Err(format!("unknown schema value type {other}")),
+        };
+    }
+    let inner = value.get("list").ok_or("schema value type must be a string or list")?;
+    Ok(ValueType::List(Box::new(schema_value_type(inner)?)))
+}
+
+fn schema_error_fields(error: &SchemaErrorKind) -> (&str, Option<&str>, Option<&str>, Option<&str>) {
+    match error {
+        SchemaErrorKind::UnknownNode { suggestion, .. } => ("scorium::schema::unknown_node", None, None, suggestion.as_deref()),
+        SchemaErrorKind::UnknownKey { name, node, suggestion, .. } => {
+            ("scorium::schema::unknown_key", Some(node), Some(name), suggestion.as_deref())
+        }
+        SchemaErrorKind::WrongType { key, .. } => ("scorium::schema::wrong_type", None, Some(key), None),
+        SchemaErrorKind::MissingRequiredKey { key, node, .. } => {
+            ("scorium::schema::missing_required_key", Some(node), Some(key), None)
+        }
+        SchemaErrorKind::DuplicateKey { key, .. } => ("scorium::schema::duplicate_key", None, Some(key), None),
+        SchemaErrorKind::InvalidHeader { node, .. } => ("scorium::schema::invalid_header", Some(node), None, None),
+    }
 }
 
 fn diagnostic_code(diagnostic: &dyn Diagnostic) -> String {

@@ -115,6 +115,8 @@ pub fn suggest<'a>(name: &str, candidates: impl Iterator<Item = &'a String>) -> 
     candidates
         .map(|c| (c, levenshtein(name, c)))
         .filter(|(c, dist)| *dist > 0 && *dist <= 2 && *dist < name.len().max(c.len()))
-        .min_by_key(|(_, dist)| *dist)
+        .min_by(|(left_name, left_dist), (right_name, right_dist)| {
+            left_dist.cmp(right_dist).then_with(|| left_name.cmp(right_name))
+        })
         .map(|(c, _)| c.clone())
 }

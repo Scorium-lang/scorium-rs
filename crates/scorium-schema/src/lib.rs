@@ -28,7 +28,7 @@ mod error;
 mod types;
 mod validate;
 
-pub use builder::{DuplicateKeyPolicy, KeySchema, NodeSchema, NodeSchemaBuilder, Schema, SchemaBuilder};
+pub use builder::{DuplicateKeyPolicy, HeaderValidator, KeySchema, NodeSchema, NodeSchemaBuilder, Schema, SchemaBuilder};
 pub use error::{SchemaErrorKind, ValidationResult};
 pub use types::{CustomType, ValueType};
 pub use validate::validate;

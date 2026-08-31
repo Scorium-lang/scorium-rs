@@ -51,7 +51,9 @@ pub fn validate(schema: &Schema, entries: &[Entry]) -> ValidationResult {
     }
 
     let doc_span = entries.first().map(Entry::span).unwrap_or(Span::at(0));
-    for (key, key_schema) in &schema.root_keys {
+    let mut required_root_keys = schema.root_keys.iter().collect::<Vec<_>>();
+    required_root_keys.sort_by_key(|(key, _)| *key);
+    for (key, key_schema) in required_root_keys {
         if key_schema.required && !required_seen_root.contains(key) {
             errors.push(SchemaErrorKind::MissingRequiredKey { key: key.clone(), node: "<document>".to_string(), span: doc_span });
         }
@@ -61,6 +63,11 @@ pub fn validate(schema: &Schema, entries: &[Entry]) -> ValidationResult {
 }
 
 fn validate_node(node: &NodeEntry, schema: &NodeSchema, errors: &mut Vec<SchemaErrorKind>) {
+    if let Some(validate_header) = &schema.header_validator {
+        if let Err(message) = validate_header(node.header.as_deref()) {
+            errors.push(SchemaErrorKind::InvalidHeader { node: node.name.clone(), message, span: node.span });
+        }
+    }
     let mut seen: HashMap<String, Span> = HashMap::new();
     let mut required_seen: HashSet<String> = HashSet::new();
 
@@ -102,7 +109,9 @@ fn validate_node(node: &NodeEntry, schema: &NodeSchema, errors: &mut Vec<SchemaE
         }
     }
 
-    for (key, key_schema) in &schema.keys {
+    let mut required_keys = schema.keys.iter().collect::<Vec<_>>();
+    required_keys.sort_by_key(|(key, _)| *key);
+    for (key, key_schema) in required_keys {
         if key_schema.required && !required_seen.contains(key) {
             errors.push(SchemaErrorKind::MissingRequiredKey { key: key.clone(), node: node.name.clone(), span: node.span });
         }
