@@ -9,6 +9,23 @@ versions.
 
 ## [Unreleased]
 
+### Added
+
+- Tooling contract v1 support: `check --json` diagnostics with UTF-16 ranges
+  and a portable `parse --json` syntax tree shared with JavaScript and Go.
+- The high-level `scorium` facade crate for file/source loading.
+- `scorium-lsp`, providing live syntax diagnostics and canonical formatting
+  without evaluating code while a document is edited.
+- The expanded 56-fixture Scorium `0.2.1` conformance corpus, including schema
+  and explicit capability cases.
+
+### Fixed
+
+- Invalid quoted-string escapes are rejected with
+  `scorium::lex::unexpected_char` instead of being accepted silently.
+- Schema header validation and deterministic missing-required-key ordering now
+  match the other ports.
+
 ## [0.1.3] - 2026-08-30
 
 ### Added

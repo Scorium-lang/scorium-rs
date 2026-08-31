@@ -13,8 +13,8 @@ Scorium is a readable, programmable configuration framework. It keeps
 ordinary configuration declarative while allowing Lua-powered expressions,
 conditions, loops, and functions when static data is not enough.
 
-This implementation targets the stable Scorium language contract `0.2.0`
-and passes all 34 shared conformance fixtures. `scorium-rs` is the native
+This implementation targets the stable Scorium language contract `0.2.1`
+and passes all 56 shared conformance fixtures. `scorium-rs` is the native
 Rust implementation, alongside peer implementations for other host
 languages; the specification and fixtures define compatibility, not any one
 implementation.
@@ -153,7 +153,7 @@ scorium check examples/basic.scor
 Or, to embed the libraries in your own project:
 
 ```bash
-cargo add scorium-core scorium-lua scorium-schema
+cargo add scorium
 ```
 
 Or build from source:
@@ -173,7 +173,9 @@ Only @fi3w0 publishes official Scorium releases; see
 | Command | Does |
 | --- | --- |
 | `scorium check file.scor` | Parse + evaluate; report diagnostics. |
+| `scorium check file.scor --json` | Emit stable machine-readable diagnostics. |
 | `scorium parse file.scor` | Print the parsed syntax tree. |
+| `scorium parse file.scor --json` | Emit the portable cross-language syntax tree. |
 | `scorium fmt file.scor` | Format a file in place. |
 | `scorium fmt --check file.scor` | Exit non-zero + print a diff if unformatted. |
 | `scorium eval file.scor` | Print the evaluated configuration tree. |
@@ -190,11 +192,19 @@ Scorium is a Rust workspace of focused crates:
 
 | Crate | What it is |
 | --- | --- |
+| [`scorium`](./crates/scorium) | High-level file/source loading facade. |
 | [`scorium-core`](./crates/scorium-core) | Lexer, parser, AST, typed values, spans, diagnostics. |
 | [`scorium-lua`](./crates/scorium-lua) | Sandboxed evaluator, control flow, includes, host registry. |
 | [`scorium-schema`](./crates/scorium-schema) | Schema builder, validation, typo suggestions, custom types. |
 | [`scorium-format`](./crates/scorium-format) | Canonical formatter. |
 | [`scorium-cli`](./crates/scorium-cli) | The `scorium` command-line tool. |
+| [`scorium-lsp`](./crates/scorium-lsp) | Live syntax diagnostics and canonical editor formatting. |
+
+The common file path is intentionally short:
+
+```rust
+let loaded = scorium::load("config.scor")?;
+```
 
 A complete embedding -- parse, evaluate against a host runtime, validate
 against a schema, inspect -- is in
@@ -215,8 +225,8 @@ is in [docs/EMBEDDING.md](./docs/EMBEDDING.md).
 ## Status
 
 The language core, sandboxed evaluator, schema validator, canonical
-formatter, and CLI are implemented and tested. Scorium language `0.2.0` is a
-stable contract and this implementation passes its 34/34 shared fixtures.
+formatter, and CLI are implemented and tested. Scorium language `0.2.1` is a
+stable contract and this implementation passes its 56/56 shared fixtures.
 The Rust crates remain pre-1.0, so their public APIs may change. See
 [docs/ROADMAP.md](./docs/ROADMAP.md) for what is planned and what is deferred.
 

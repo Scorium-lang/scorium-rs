@@ -5,8 +5,8 @@ documents what is **implemented**, not what is planned; deferred features are
 listed explicitly at the end. Where this document and the parser disagree,
 the parser is correct -- please open an issue.
 
-It corresponds to the stable Scorium language contract `0.2.0`, verified by
-the shared 34-fixture conformance corpus.
+It corresponds to the stable Scorium language contract `0.2.1`, verified by
+the shared 56-fixture conformance corpus.
 
 The notation is extended-BNF-ish, written for readability rather than
 formality. `{ x }` means zero or more; `[ x ]` means optional; alternatives
