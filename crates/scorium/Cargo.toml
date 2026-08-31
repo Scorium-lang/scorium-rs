@@ -1,0 +1,17 @@
+[package]
+name = "scorium"
+description = "High-level loading facade for the Scorium configuration language."
+readme = "README.md"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+repository.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+scorium-core = { workspace = true }
+scorium-format = { workspace = true }
+scorium-lua = { workspace = true }
+scorium-schema = { workspace = true }
+thiserror = { workspace = true }
