@@ -82,6 +82,23 @@ pub enum SyntaxError {
     },
 }
 
+impl SyntaxError {
+    /// The primary source span used by editor and machine-readable diagnostics.
+    pub fn span(&self) -> Span {
+        match self {
+            Self::UnexpectedChar { span, .. }
+            | Self::UnterminatedString { span }
+            | Self::UnterminatedComment { span }
+            | Self::SqueezedOperator { span, .. }
+            | Self::UnexpectedToken { span, .. }
+            | Self::AtInExpression { span, .. }
+            | Self::DollarInExpression { span, .. }
+            | Self::ReservedWord { span, .. }
+            | Self::UnexpectedEof { span, .. } => *span,
+        }
+    }
+}
+
 /// Attaches source text to a [`SyntaxError`] for rendering: prefer this
 /// over building a wrapper type, since `miette::Report` already knows how
 /// to carry source code alongside a diagnostic.

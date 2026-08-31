@@ -26,10 +26,13 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use miette::Diagnostic as _;
 use scorium_core::entry::Entry;
-use scorium_core::{diagnostic, parse, Source, Value};
+use scorium_core::{diagnostic, parse, Source, Span, Value, SCORIUM_LANGUAGE_VERSION};
 use scorium_format::format;
 use scorium_lua::Runtime;
+
+mod portable;
 
 #[derive(Parser)]
 #[command(name = "scorium", version, about = "Check, format, parse, and evaluate .scor configuration files")]
@@ -44,11 +47,17 @@ enum Command {
     Check {
         /// Path to a `.scor` file.
         path: PathBuf,
+        /// Report a stable machine-readable result.
+        #[arg(long)]
+        json: bool,
     },
     /// Parse a file and print its syntax tree for debugging.
     Parse {
         /// Path to a `.scor` file.
         path: PathBuf,
+        /// Print the stable, implementation-neutral syntax tree.
+        #[arg(long)]
+        json: bool,
     },
     /// Format a file. Without `--check`, the file is rewritten in place.
     Fmt {
@@ -72,8 +81,8 @@ enum Command {
 fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
-        Command::Check { path } => run_check(&path),
-        Command::Parse { path } => run_parse(&path),
+        Command::Check { path, json } => run_check(&path, json),
+        Command::Parse { path, json } => run_parse(&path, json),
         Command::Fmt { path, check } => run_fmt(&path, check),
         Command::Eval { path, json } => run_eval(&path, json),
     }
@@ -104,27 +113,123 @@ fn print_parse_error(err: scorium_core::SyntaxError, source: &Source) {
     eprintln!("{:?}", diagnostic::with_source(err, source));
 }
 
-fn run_check(path: &Path) -> ExitCode {
-    let source = match load(path) {
-        Ok(s) => s,
-        Err(code) => return code,
+fn position_json(text: &str, byte_offset: usize) -> serde_json::Value {
+    let mut offset = byte_offset.min(text.len());
+    while offset > 0 && !text.is_char_boundary(offset) {
+        offset -= 1;
+    }
+    let prefix = &text[..offset];
+    let line = prefix.bytes().filter(|byte| *byte == b'\n').count();
+    let line_start = prefix.rfind('\n').map_or(0, |index| index + 1);
+    let character = prefix[line_start..].encode_utf16().count();
+    serde_json::json!({ "line": line, "character": character })
+}
+
+fn check_diagnostic(
+    code: String,
+    message: String,
+    source_name: &str,
+    text: &str,
+    span: Span,
+    severity: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "code": code,
+        "stage": code.split("::").nth(1).unwrap_or("cli"),
+        "severity": severity,
+        "message": message,
+        "source": source_name,
+        "range": {
+            "start": position_json(text, span.start as usize),
+            "end": position_json(text, span.end as usize),
+        },
+        "related": [],
+    })
+}
+
+fn cli_diagnostic(code: &str, message: String, source_name: &str) -> serde_json::Value {
+    check_diagnostic(code.to_string(), message, source_name, "", Span::default(), "error")
+}
+
+fn print_check_json(path: &Path, ok: bool, entries: Option<usize>, diagnostics: Vec<serde_json::Value>) {
+    let mut result = serde_json::json!({
+        "ok": ok,
+        "language_version": SCORIUM_LANGUAGE_VERSION,
+        "source": path.display().to_string(),
+        "diagnostics": diagnostics,
+    });
+    if let Some(entries) = entries {
+        result["entries"] = serde_json::json!(entries);
+    }
+    println!("{}", serde_json::to_string_pretty(&result).expect("check results are always representable as JSON"));
+}
+
+fn run_check(path: &Path, json: bool) -> ExitCode {
+    let source = match Source::from_path(path) {
+        Ok(source) => source,
+        Err(err) => {
+            if json {
+                print_check_json(
+                    path,
+                    false,
+                    None,
+                    vec![cli_diagnostic("scorium::cli::io", err.to_string(), &path.display().to_string())],
+                );
+            } else {
+                eprintln!("error: cannot read {}: {err}", path.display());
+            }
+            return ExitCode::FAILURE;
+        }
     };
     let doc = match parse(&source) {
         Ok(doc) => doc,
         Err(err) => {
-            print_parse_error(err, &source);
+            if json {
+                let code = err.code().map(|code| code.to_string()).unwrap_or_else(|| "scorium::parse::unknown".into());
+                let diagnostic = check_diagnostic(code, err.to_string(), source.name(), source.text(), err.span(), "error");
+                print_check_json(path, false, None, vec![diagnostic]);
+            } else {
+                print_parse_error(err, &source);
+            }
             return ExitCode::FAILURE;
         }
     };
     let runtime = match Runtime::new() {
         Ok(rt) => rt,
         Err(err) => {
-            eprintln!("error: failed to start evaluation runtime: {err}");
+            if json {
+                print_check_json(
+                    path,
+                    false,
+                    None,
+                    vec![cli_diagnostic("scorium::cli::runtime", err.to_string(), source.name())],
+                );
+            } else {
+                eprintln!("error: failed to start evaluation runtime: {err}");
+            }
             return ExitCode::FAILURE;
         }
     };
     match runtime.evaluate(&doc, &source, base_dir(path)) {
         Ok(output) => {
+            if json {
+                let diagnostics = output
+                    .warnings
+                    .iter()
+                    .map(|warning| {
+                        check_diagnostic(
+                            "scorium::eval::warning".into(),
+                            warning.clone(),
+                            source.name(),
+                            source.text(),
+                            Span::default(),
+                            "warning",
+                        )
+                    })
+                    .collect();
+                print_check_json(path, true, Some(output.entries.len()), diagnostics);
+                return ExitCode::SUCCESS;
+            }
             for warning in &output.warnings {
                 eprintln!("warning: {warning}");
             }
@@ -136,20 +241,34 @@ fn run_check(path: &Path) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(err) => {
-            eprintln!("{:?}", err.report());
+            if json {
+                let code = err.kind.code().map(|code| code.to_string()).unwrap_or_else(|| "scorium::eval::unknown".into());
+                let diagnostic =
+                    check_diagnostic(code, err.kind.to_string(), err.src.name(), err.src.text(), err.kind.span(), "error");
+                print_check_json(path, false, None, vec![diagnostic]);
+            } else {
+                eprintln!("{:?}", err.report());
+            }
             ExitCode::FAILURE
         }
     }
 }
 
-fn run_parse(path: &Path) -> ExitCode {
+fn run_parse(path: &Path, json: bool) -> ExitCode {
     let source = match load(path) {
         Ok(s) => s,
         Err(code) => return code,
     };
     match parse(&source) {
         Ok(doc) => {
-            println!("{:#?}", doc);
+            if json {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&portable::document(&doc)).expect("AST is always representable as JSON")
+                );
+            } else {
+                println!("{:#?}", doc);
+            }
             ExitCode::SUCCESS
         }
         Err(err) => {

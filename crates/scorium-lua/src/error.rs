@@ -122,6 +122,28 @@ pub enum EvalErrorKind {
     },
 }
 
+impl EvalErrorKind {
+    /// The primary source span used by editor and machine-readable diagnostics.
+    pub fn span(&self) -> Span {
+        match self {
+            Self::UndefinedInterpolation { span, .. }
+            | Self::UnknownFunction { span, .. }
+            | Self::TypeError { span, .. }
+            | Self::ReturnOutsideFunction { span }
+            | Self::DivisionByZero { span }
+            | Self::ArithmeticOverflow { span }
+            | Self::IncludesDisabled { span }
+            | Self::IncludePathDenied { span, .. }
+            | Self::IncludeCycle { span, .. }
+            | Self::IncludeIo { span, .. }
+            | Self::IncludeParse { span, .. }
+            | Self::ScriptError { span, .. }
+            | Self::LoopBudgetExceeded { span, .. }
+            | Self::CallDepthExceeded { span, .. } => *span,
+        }
+    }
+}
+
 /// An [`EvalErrorKind`] paired with the source it happened in -- needed
 /// because, with includes, an error can originate in a file other than
 /// the one the caller started with.
