@@ -2,8 +2,10 @@
 //! parsed [`Document`] into a tree of [`Entry`] values.
 
 use std::cell::Cell;
+use std::fmt;
 use std::path::Path;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use mlua::{Lua, LuaOptions, StdLib};
 use scorium_core::entry::Entry;
@@ -29,9 +31,46 @@ impl Default for IncludePolicy {
     }
 }
 
+/// The result of resolving one `include "path"` against a base: a
+/// canonical `key` identifying the target (used for cycle detection and
+/// as the `Entry::Include`'s resolved path) and the `base` that nested
+/// includes found inside it should resolve against next. For the
+/// built-in filesystem resolver these are the resolved file's path and
+/// its containing directory, respectively -- a custom resolver is free
+/// to give both any meaning suited to its own address space.
+#[derive(Debug, Clone)]
+pub struct ResolvedInclude {
+    pub key: String,
+    pub base: String,
+}
+
+/// A host-supplied alternative to filesystem-backed `include "..."`
+/// resolution, for content that isn't (only) on local disk -- content
+/// addressed by URL, stored in a database, or held as unsaved editor
+/// buffers. Overrides `IncludePolicy`'s containment/traversal checks
+/// entirely: a custom resolver owns its own path-safety policy.
+///
+/// There is no default implementation of this trait; when
+/// [`RuntimeOptions::include_resolver`] is `None` (the default),
+/// `include` resolves against the local filesystem exactly as it always
+/// has, honoring [`IncludePolicy`].
+pub trait IncludeResolver: fmt::Debug + Send + Sync {
+    /// Resolves `path` (as written in `include "path"`) against `base`.
+    /// Return `Err(reason)` to raise `scorium::eval::include_path_denied`.
+    fn resolve(&self, base: &str, path: &str) -> Result<ResolvedInclude, String>;
+
+    /// Loads the content behind a `key` previously returned by
+    /// [`Self::resolve`]. Return `Err(reason)` to raise
+    /// `scorium::eval::include_io`.
+    fn load(&self, key: &str) -> Result<String, String>;
+}
+
 #[derive(Debug, Clone)]
 pub struct RuntimeOptions {
     pub include_policy: IncludePolicy,
+    /// Overrides filesystem-backed `include` resolution when set. See
+    /// [`IncludeResolver`].
+    pub include_resolver: Option<Arc<dyn IncludeResolver>>,
     /// Total `for`/`while` loop iterations allowed across one
     /// evaluation, as a sandbox limit against runaway config scripts.
     pub max_loop_iterations: u64,
@@ -49,6 +88,7 @@ impl Default for RuntimeOptions {
     fn default() -> Self {
         Self {
             include_policy: IncludePolicy::default(),
+            include_resolver: None,
             max_loop_iterations: 1_000_000,
             max_function_call_depth: 256,
             max_script_instructions: 50_000_000,

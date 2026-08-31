@@ -26,6 +26,14 @@ fn eval_err(src: &str) -> scorium_lua::EvalErrorKind {
     runtime.evaluate(&doc, &source, Path::new(".")).expect_err("expected eval error").kind
 }
 
+fn eval_err_with(src: &str, configure: impl FnOnce(&mut Runtime)) -> scorium_lua::EvalErrorKind {
+    let source = Source::new("<test>", src);
+    let doc = scorium_core::parse(&source).expect("parse should succeed");
+    let mut runtime = Runtime::new().expect("sandbox init");
+    configure(&mut runtime);
+    runtime.evaluate(&doc, &source, Path::new(".")).expect_err("expected eval error").kind
+}
+
 fn leaf<'a>(entries: &'a [Entry], key: &str) -> &'a Value {
     entries
         .iter()
@@ -204,6 +212,57 @@ fn return_inside_an_include_exits_the_active_function() {
 
     assert_eq!(leaf(&output.entries, "result"), &Value::Int(9));
     assert!(!output.entries.iter().any(|entry| matches!(entry, Entry::Leaf(leaf) if leaf.key == "unreachable")));
+}
+
+/// A minimal in-memory `IncludeResolver`: keys are plain names (no
+/// directories), and `resolve` just looks the target up directly --
+/// demonstrating that a resolver owns its own addressing scheme
+/// entirely, unrelated to filesystem paths.
+#[derive(Debug)]
+struct MapResolver(std::collections::HashMap<&'static str, &'static str>);
+
+impl scorium_lua::IncludeResolver for MapResolver {
+    fn resolve(&self, _base: &str, path: &str) -> Result<scorium_lua::ResolvedInclude, String> {
+        if self.0.contains_key(path) {
+            Ok(scorium_lua::ResolvedInclude { key: path.to_string(), base: path.to_string() })
+        } else {
+            Err(format!("no such virtual document `{path}`"))
+        }
+    }
+
+    fn load(&self, key: &str) -> Result<String, String> {
+        self.0.get(key).map(|text| text.to_string()).ok_or_else(|| format!("no such virtual document `{key}`"))
+    }
+}
+
+#[test]
+fn include_resolver_reads_from_a_non_filesystem_source() {
+    let resolver = MapResolver(std::collections::HashMap::from([("child", "value = 1\n")]));
+    let entries = eval_with("include \"child\"\n", |runtime| {
+        let options = RuntimeOptions { include_resolver: Some(std::sync::Arc::new(resolver)), ..RuntimeOptions::default() };
+        *runtime = Runtime::with_options(options).expect("sandbox init");
+    });
+    assert_eq!(leaf(&entries, "value"), &Value::Int(1));
+}
+
+#[test]
+fn include_resolver_denial_is_include_path_denied() {
+    let resolver = MapResolver(std::collections::HashMap::new());
+    let err = eval_err_with("include \"missing\"\n", |runtime| {
+        let options = RuntimeOptions { include_resolver: Some(std::sync::Arc::new(resolver)), ..RuntimeOptions::default() };
+        *runtime = Runtime::with_options(options).expect("sandbox init");
+    });
+    assert!(matches!(err, scorium_lua::EvalErrorKind::IncludePathDenied { .. }));
+}
+
+#[test]
+fn include_resolver_cycle_is_detected() {
+    let resolver = MapResolver(std::collections::HashMap::from([("a", "include \"a\"\n")]));
+    let err = eval_err_with("include \"a\"\n", |runtime| {
+        let options = RuntimeOptions { include_resolver: Some(std::sync::Arc::new(resolver)), ..RuntimeOptions::default() };
+        *runtime = Runtime::with_options(options).expect("sandbox init");
+    });
+    assert!(matches!(err, scorium_lua::EvalErrorKind::IncludeCycle { .. }));
 }
 
 #[test]

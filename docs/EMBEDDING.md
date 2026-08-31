@@ -250,6 +250,7 @@ let options = RuntimeOptions {
         enabled: true,
         allow_parent_traversal: false, // denies absolute, `..`, and symlink escapes
     },
+    include_resolver: None,              // None = filesystem, honoring include_policy above
     max_loop_iterations: 1_000_000,      // total loop iters per evaluation
     max_function_call_depth: 256,        // nested Scorium `fn` calls
     max_script_instructions: 50_000_000, // Lua VM instrs per script block
@@ -260,6 +261,40 @@ let options = RuntimeOptions {
 The Lua state is opened with `math`, `string`, and `table` only. There is no
 `io`, `os`, `package`, `debug`, process spawning, filesystem access, or
 networking. See [SECURITY.md](./SECURITY.md).
+
+### Non-filesystem includes
+
+By default `include "path"` reads local disk, honoring `include_policy`
+above. A host whose content isn't (only) on disk -- addressed by URL, held
+in a database, or open as unsaved editor buffers -- can override this
+entirely by implementing `IncludeResolver` and setting
+`RuntimeOptions::include_resolver`:
+
+```rust
+use scorium_lua::{IncludeResolver, ResolvedInclude};
+
+#[derive(Debug)]
+struct MyResolver { /* e.g. a handle to your document store */ }
+
+impl IncludeResolver for MyResolver {
+    fn resolve(&self, base: &str, path: &str) -> Result<ResolvedInclude, String> {
+        // Combine `base` and `path` however your address space works.
+        // `key` identifies the target for cycle detection; `base` is
+        // what nested includes inside it will resolve against next.
+        todo!()
+    }
+
+    fn load(&self, key: &str) -> Result<String, String> {
+        todo!() // fetch content for a key returned by `resolve`
+    }
+}
+```
+
+A resolver **replaces** `include_policy`'s containment/traversal checks
+entirely for that runtime -- it owns its own path-safety policy, since a
+non-filesystem address space may not have a meaningful notion of `..` or
+symlinks. `include_policy.enabled` still gates `include` on or off either
+way.
 
 ---
 
@@ -285,7 +320,7 @@ are `Clone + PartialEq`, carry source spans, and serialize to a stable tree.
 | Crate | Entry points |
 | --- | --- |
 | `scorium-core` | `Source`, `parse`, `Document`, `Entry`, `Value`, `Span`, `SyntaxError` |
-| `scorium-lua` | `Runtime`, `RuntimeOptions`, `IncludePolicy`, `EvalOutput`, `Registry`, `EvalError` |
+| `scorium-lua` | `Runtime`, `RuntimeOptions`, `IncludePolicy`, `IncludeResolver`, `EvalOutput`, `Registry`, `EvalError` |
 | `scorium-schema` | `Schema`, `NodeSchema`, `ValueType`, `CustomType`, `DuplicateKeyPolicy`, `ValidationResult` |
 | `scorium-format` | `format`, `format_with`, `FormatOptions` |
 

@@ -20,6 +20,10 @@ versions.
   and explicit capability cases.
 - `docs/API_STABILITY.md`, documenting stability tiers, the deprecation
   policy, and upgrade guidance ahead of `1.0`.
+- `IncludeResolver`, letting a host override `include "..."` resolution for
+  content that isn't (only) on local disk. `include_policy`'s containment
+  checks still apply when no resolver is set (the default, unchanged
+  behavior).
 
 ### Fixed
 

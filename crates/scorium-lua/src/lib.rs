@@ -18,5 +18,5 @@ mod value_bridge;
 
 pub use error::{EvalError, EvalErrorKind};
 pub use registry::{HostFunction, Registry};
-pub use runtime::{EvalOutput, IncludePolicy, Runtime, RuntimeOptions};
+pub use runtime::{EvalOutput, IncludePolicy, IncludeResolver, ResolvedInclude, Runtime, RuntimeOptions};
 pub use value_bridge::{from_lua, to_lua};

@@ -21,7 +21,7 @@ use scorium_core::{ColorValue, DurationUnit, DurationValue, Source, Span, Value}
 
 use crate::error::{EvalError, EvalErrorKind};
 use crate::registry::HostFunction;
-use crate::runtime::Runtime;
+use crate::runtime::{IncludeResolver, Runtime};
 use crate::scope::Scope;
 use crate::value_bridge;
 
@@ -315,6 +315,11 @@ impl<'rt> Evaluator<'rt> {
             return Err(self.err(EvalErrorKind::IncludesDisabled { span }));
         }
         let path_str = self.eval_strlit(&inc.path, inc.path_span)?;
+
+        if let Some(resolver) = options.include_resolver.clone() {
+            return self.exec_include_via_resolver(resolver.as_ref(), path_str, span);
+        }
+
         let include_path = Path::new(&path_str);
         if !options.include_policy.allow_parent_traversal
             && (include_path.is_absolute() || include_path.components().any(|c| c == Component::ParentDir))
@@ -349,6 +354,46 @@ impl<'rt> Evaluator<'rt> {
         self.emit(Entry::Include(IncludeEntry { path: path_str, resolved_path: Some(resolved.clone()), span }));
 
         let new_dir = resolved.parent().map(|p| p.to_path_buf()).unwrap_or_else(|| self.base_dir.clone());
+        let prev_source = std::mem::replace(&mut self.source, included_source);
+        let prev_dir = std::mem::replace(&mut self.base_dir, new_dir);
+        self.ancestors.push(canonical);
+
+        let flow = self.exec_items(&doc.items);
+
+        self.ancestors.pop();
+        self.source = prev_source;
+        self.base_dir = prev_dir;
+
+        flow
+    }
+
+    fn exec_include_via_resolver(
+        &mut self,
+        resolver: &dyn IncludeResolver,
+        path_str: String,
+        span: Span,
+    ) -> Result<Flow, EvalError> {
+        let base = self.base_dir.to_string_lossy().into_owned();
+        let resolved = resolver
+            .resolve(&base, &path_str)
+            .map_err(|_| self.err(EvalErrorKind::IncludePathDenied { path: path_str.clone(), span }))?;
+        let canonical = PathBuf::from(&resolved.key);
+        if self.ancestors.contains(&canonical) {
+            let mut chain: Vec<String> = self.ancestors.iter().map(|p| p.display().to_string()).collect();
+            chain.push(canonical.display().to_string());
+            return Err(self.err(EvalErrorKind::IncludeCycle { chain: chain.join(" -> "), span }));
+        }
+
+        let text = resolver
+            .load(&resolved.key)
+            .map_err(|message| self.err(EvalErrorKind::IncludeIo { path: path_str.clone(), message, span }))?;
+        let included_source = Source::new(resolved.key.clone(), text);
+        let doc = scorium_core::parse(&included_source)
+            .map_err(|e| self.err(EvalErrorKind::IncludeParse { path: path_str.clone(), message: e.to_string(), span }))?;
+
+        self.emit(Entry::Include(IncludeEntry { path: path_str, resolved_path: Some(canonical.clone()), span }));
+
+        let new_dir = PathBuf::from(&resolved.base);
         let prev_source = std::mem::replace(&mut self.source, included_source);
         let prev_dir = std::mem::replace(&mut self.base_dir, new_dir);
         self.ancestors.push(canonical);
