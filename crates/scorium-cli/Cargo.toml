@@ -18,4 +18,5 @@ scorium-core = { workspace = true }
 scorium-format = { workspace = true }
 scorium-lua = { workspace = true }
 clap = { workspace = true }
+miette = { workspace = true }
 serde_json = { workspace = true }
