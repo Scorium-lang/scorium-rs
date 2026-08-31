@@ -18,6 +18,8 @@ versions.
   without evaluating code while a document is edited.
 - The expanded 56-fixture Scorium `0.2.1` conformance corpus, including schema
   and explicit capability cases.
+- `docs/API_STABILITY.md`, documenting stability tiers, the deprecation
+  policy, and upgrade guidance ahead of `1.0`.
 
 ### Fixed
 

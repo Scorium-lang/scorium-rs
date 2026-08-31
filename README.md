@@ -237,6 +237,7 @@ The Rust crates remain pre-1.0, so their public APIs may change. See
 - [Embedding](./docs/EMBEDDING.md) -- the Rust API for hosts.
 - [Diagnostics](./docs/DIAGNOSTICS.md) -- the diagnostic catalogue.
 - [Security model](./docs/SECURITY.md) -- the sandbox and host responsibility.
+- [API stability](./docs/API_STABILITY.md) -- what's safe to depend on pre-1.0.
 - [Roadmap](./docs/ROADMAP.md) -- what exists and what is deferred.
 
 ## Security
