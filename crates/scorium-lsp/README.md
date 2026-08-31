@@ -1,9 +1,22 @@
 # scorium-lsp
 
 A small stdio language server for `.scor` files. It publishes stable Scorium
-syntax diagnostics and provides canonical whole-document formatting.
+diagnostics (syntax first, then evaluation once syntax is valid) and provides
+canonical whole-document formatting.
 
-The server intentionally does not evaluate a document while it is being
-edited. Evaluation may execute control flow, resolve includes, and, in the
-Rust implementation, run sandboxed Lua. Host-specific schema validation also
-belongs to the embedding application rather than a generic editor server.
+Evaluation runs with no host functions, host values, or application schema
+registered -- it only catches errors the language itself defines: undefined
+`$name` interpolation, unknown function calls, division by zero, `include`
+failures, sandbox-limit overruns, and `script {}` bodies (run through the
+same sandboxed Lua state `scorium`/`scorium-lua` hosts use -- no `io`, `os`,
+`package`, `debug`, process, or network access). It does not know whether a
+bare identifier a real host would resolve via a registered value or function
+is "supposed" to be undefined here, so that case is silently not flagged
+rather than reported as a false positive.
+
+Host-specific schema validation is deliberately out of scope: there is no
+schema file format for a generic editor server to load (see
+`scorium-schema`'s own doc comment), and inventing one just for this would
+recreate exactly the schema-description problem the project has declined to
+solve without a concrete need. An embedding application validates against
+its own schema explicitly, the same as it always has.

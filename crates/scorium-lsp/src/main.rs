@@ -124,19 +124,57 @@ fn publish(output: &mut impl Write, uri: &str, text: &str) -> io::Result<()> {
 
 fn diagnostics(uri: &str, text: &str) -> Vec<Value> {
     let source = Source::new(uri, text);
-    match parse(&source) {
-        Ok(_) => Vec::new(),
+    let document = match parse(&source) {
+        Ok(document) => document,
         Err(error) => {
             let code = error.code().map(|code| code.to_string()).unwrap_or_else(|| "scorium::parse::unknown".into());
-            vec![json!({
+            return vec![json!({
                 "range": range(text, error.span()),
                 "severity": 1,
                 "code": code,
                 "source": "scorium",
                 "message": error.to_string(),
+            })];
+        }
+    };
+
+    // No host functions/values are registered and no application schema
+    // is known here -- this only catches errors the language itself
+    // defines (undefined interpolation, unknown functions, division by
+    // zero, include failures, sandbox limits, and `script {}` running
+    // through the same sandboxed Lua state `scorium` and `scorium-lua`
+    // hosts use). It does not know whether a bare identifier a host
+    // would resolve via `hostValues`/`register_value` is "supposed" to
+    // be undefined here.
+    let Ok(runtime) = scorium_lua::Runtime::new() else { return Vec::new() };
+    let base_dir = uri_to_base_dir(uri);
+    match runtime.evaluate(&document, &source, &base_dir) {
+        Ok(_) => Vec::new(),
+        Err(error) => {
+            // `error.src` may be an included file's source, not `source`
+            // above, when the failure happened inside an `include` --
+            // positions are computed against whichever text the span
+            // actually indexes into, but are still published under the
+            // edited document's own `uri` (there is no multi-document
+            // diagnostic fan-out here yet).
+            let error_text = error.src.text();
+            vec![json!({
+                "range": range(error_text, error.kind.span()),
+                "severity": 1,
+                "code": error.kind.code().map(|code| code.to_string()).unwrap_or_else(|| "scorium::eval::unknown".into()),
+                "source": "scorium",
+                "message": error.kind.to_string(),
             })]
         }
     }
+}
+
+fn uri_to_base_dir(uri: &str) -> std::path::PathBuf {
+    uri.strip_prefix("file://")
+        .map(std::path::Path::new)
+        .and_then(|path| path.parent())
+        .map(|parent| parent.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
 fn format_edits(uri: &str, text: &str) -> Vec<Value> {
@@ -177,6 +215,18 @@ mod tests {
         let values = diagnostics("file:///settings.scor", "name = \"😀\\q\"\n");
         assert_eq!(values[0]["code"], "scorium::lex::unexpected_char");
         assert_eq!(values[0]["range"]["start"], json!({ "line": 0, "character": 10 }));
+    }
+
+    #[test]
+    fn diagnostics_run_evaluation_when_syntax_is_valid() {
+        let values = diagnostics("file:///settings.scor", "port = 1 / 0\n");
+        assert_eq!(values[0]["code"], "scorium::eval::division_by_zero");
+    }
+
+    #[test]
+    fn diagnostics_are_empty_for_a_document_that_evaluates_cleanly() {
+        let values = diagnostics("file:///settings.scor", "port = 8080\n");
+        assert!(values.is_empty(), "{values:?}");
     }
 
     #[test]

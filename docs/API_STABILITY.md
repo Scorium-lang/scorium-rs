@@ -31,10 +31,11 @@ deciding how tightly to pin a dependency:
   (`load_path`/`load_source`), and `scorium-cli`'s `--json` output shapes.
   Behavior is intentional and tested, but has had one real external
   consumer (AquaTTY) for a matter of days, not months.
-- **Experimental** -- `scorium-lsp`. It is a first cut (syntax diagnostics
-  and formatting only, no schema-aware diagnostics yet); its request
-  handling and initialization options should be expected to change as
-  editor integration work continues.
+- **Experimental** -- `scorium-lsp`. It is a first cut (syntax and
+  evaluation diagnostics plus formatting; no host-schema-aware
+  diagnostics, since there is no schema description format for a generic
+  editor server to load); its request handling and initialization options
+  should be expected to change as editor integration work continues.
 
 `scorium.ast/1` (the `parse --json` syntax tree) and the `check --json`
 diagnostic envelope are versioned independently as part of

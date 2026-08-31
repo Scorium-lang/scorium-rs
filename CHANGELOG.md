@@ -24,6 +24,9 @@ versions.
   content that isn't (only) on local disk. `include_policy`'s containment
   checks still apply when no resolver is set (the default, unchanged
   behavior).
+- `scorium-lsp` now runs evaluation once syntax is valid, surfacing
+  undefined interpolation, unknown functions, division by zero, include
+  failures, and sandbox-limit diagnostics -- not just syntax errors.
 
 ### Fixed
 
