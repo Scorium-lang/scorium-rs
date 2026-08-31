@@ -9,13 +9,18 @@ versions.
 
 ## [Unreleased]
 
+## [0.1.4] - 2026-08-31
+
 ### Added
 
 - Tooling contract v1 support: `check --json` diagnostics with UTF-16 ranges
   and a portable `parse --json` syntax tree shared with JavaScript and Go.
 - The high-level `scorium` facade crate for file/source loading.
-- `scorium-lsp`, providing live syntax diagnostics and canonical formatting
-  without evaluating code while a document is edited.
+- `scorium-lsp`, providing live diagnostics (syntax, then evaluation once
+  syntax is valid -- undefined interpolation, unknown functions, division
+  by zero, include failures, sandbox-limit overruns) and canonical
+  whole-document formatting. No host-schema-aware diagnostics, since there
+  is no schema description format for a generic editor server to load.
 - The expanded 56-fixture Scorium `0.2.1` conformance corpus, including schema
   and explicit capability cases.
 - `docs/API_STABILITY.md`, documenting stability tiers, the deprecation
@@ -24,9 +29,6 @@ versions.
   content that isn't (only) on local disk. `include_policy`'s containment
   checks still apply when no resolver is set (the default, unchanged
   behavior).
-- `scorium-lsp` now runs evaluation once syntax is valid, surfacing
-  undefined interpolation, unknown functions, division by zero, include
-  failures, and sandbox-limit diagnostics -- not just syntax errors.
 
 ### Fixed
 
@@ -152,7 +154,9 @@ versions.
 - Scorium is source-available under PolyForm Strict 1.0.0 and is **not**
   OSI-approved open source. See `docs/LICENSING.md`.
 
-[Unreleased]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.3...v0.1.4
+[0.1.3]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/Scorium-lang/scorium-rs/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/Scorium-lang/scorium-rs/releases/tag/v0.1.0
