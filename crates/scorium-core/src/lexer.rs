@@ -332,6 +332,7 @@ impl<'a> Lexer<'a> {
                     break;
                 }
                 Some('\\') => {
+                    let escape_start = self.pos as u32;
                     self.advance();
                     match self.advance() {
                         Some('"') => out.push('"'),
@@ -341,12 +342,15 @@ impl<'a> Lexer<'a> {
                         Some('t') => out.push('\t'),
                         Some('r') => out.push('\r'),
                         Some(other) => {
-                            out.push('\\');
-                            out.push(other);
+                            return Err(SyntaxError::UnexpectedChar {
+                                ch: other,
+                                span: Span::new(escape_start, self.pos as u32),
+                            });
                         }
                         None => return Err(SyntaxError::UnterminatedString { span: Span::new(start, self.pos as u32) }),
                     }
                 }
+                Some('\n') => return Err(SyntaxError::UnterminatedString { span: Span::new(start, self.pos as u32) }),
                 Some(c) => {
                     out.push(c);
                     self.advance();

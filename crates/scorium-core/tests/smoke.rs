@@ -1,5 +1,6 @@
+use miette::Diagnostic;
 use scorium_core::ast::{ExprKind, ItemKind, StrLit, StrPart};
-use scorium_core::Source;
+use scorium_core::{parse, Source};
 
 fn parse_ok(src: &str) -> scorium_core::Document {
     let source = Source::new("<test>", src);
@@ -92,6 +93,13 @@ fn quoted_strings_are_never_interpolated() {
     let doc = parse_ok(r#"path = "$HOME/example""#);
     let ItemKind::Leaf(leaf) = &doc.items[0].kind else { panic!() };
     assert!(matches!(&leaf.value.kind, ExprKind::Str(StrLit::Quoted(s)) if s == "$HOME/example"));
+}
+
+#[test]
+fn invalid_quoted_string_escape_is_rejected() {
+    let source = Source::new("<test>", r#"value = "bad\q""#);
+    let error = parse(&source).expect_err("invalid escape must fail");
+    assert_eq!(error.code().expect("diagnostic code").to_string(), "scorium::lex::unexpected_char");
 }
 
 #[test]
