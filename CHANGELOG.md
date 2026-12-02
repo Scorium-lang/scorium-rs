@@ -41,6 +41,13 @@ versions.
 
 ### Fixed
 
+- Parsing follows spec section 1. Only one item per line: `a = 1 b = 2`
+  and `f() f()` are `scorium::parse::unexpected_token`. A bare `return`
+  never takes its value from the next line, and `return }` works.
+  Comparisons do not chain (`1 < 2 < 3` is an error). Postfix chains work
+  on any primary (`c.darken(0.5).lighten(0.5)`, `(c).darken(1)`), and a
+  list can be an operand (`[1] ~= nil`). `$a-b` interpolates the variable
+  `a-b`.
 - Lexing follows the spec's word rules (section 1). `.5` is a float and
   `.5s` a duration; `5.`, `5.s` and `1.2.3s` are bare strings instead of
   numbers. `1==2` and `a==b` are `scorium::lex::squeezed_operator`. A `'`

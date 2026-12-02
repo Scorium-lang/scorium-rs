@@ -71,8 +71,26 @@ fn variable_and_interpolation() {
 
 #[test]
 fn unicode_variable_interpolation_preserves_following_text() {
-    let entries = eval("@café = olé\nbinding = $café-x");
-    assert_eq!(leaf(&entries, "binding"), &Value::Str("olé-x".into()));
+    let entries = eval("@café = olé\nbinding = $café+x");
+    assert_eq!(leaf(&entries, "binding"), &Value::Str("olé+x".into()));
+}
+
+#[test]
+fn interpolated_names_include_dashes() {
+    let entries = eval("@a-b = 1\nx = $a-b");
+    assert_eq!(leaf(&entries, "x"), &Value::Str("1".into()));
+    let kind = eval_err("@a = 1\nx = $a-b");
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::UndefinedInterpolation { .. }), "{kind:?}");
+}
+
+#[test]
+fn postfix_chains_evaluate() {
+    let entries = eval("@c = #808080\na = c.darken(0.5).lighten(0.5)\nb = (c).darken(0.5)\nl = [1] ~= nil");
+    assert_eq!(leaf(&entries, "l"), &Value::Bool(true));
+    let Value::Color(b) = leaf(&entries, "b") else { panic!() };
+    assert_eq!(b.to_hex(true), "404040FF");
+    let Value::Color(a) = leaf(&entries, "a") else { panic!() };
+    assert_eq!(a.to_hex(true), "A0A0A0FF");
 }
 
 #[test]

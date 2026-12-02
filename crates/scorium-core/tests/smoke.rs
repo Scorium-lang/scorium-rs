@@ -114,11 +114,12 @@ fn bare_string_interpolation_parts() {
 
 #[test]
 fn unicode_interpolation_does_not_consume_following_text() {
-    let doc = parse_ok("binding = $café-x");
+    // `-` is part of an interpolated name, so `+` ends it here.
+    let doc = parse_ok("binding = $café+x");
     let ItemKind::Leaf(leaf) = &doc.items[0].kind else { panic!() };
     let ExprKind::Str(StrLit::Bare(parts)) = &leaf.value.kind else { panic!() };
     assert!(matches!(&parts[0], StrPart::Interp(name, _) if name == "café"));
-    assert!(matches!(&parts[1], StrPart::Lit(text) if text == "-x"));
+    assert!(matches!(&parts[1], StrPart::Lit(text) if text == "+x"));
 }
 
 #[test]
@@ -381,4 +382,67 @@ fn hash_after_a_complete_value_is_a_comment() {
     let ItemKind::Leaf(leaf) = &doc.items[1].kind else { panic!() };
     let ExprKind::List(items) = &leaf.value.kind else { panic!() };
     assert!(items.iter().all(|item| matches!(item.kind, ExprKind::Color(_))));
+}
+
+#[test]
+fn interpolated_names_include_dashes() {
+    let ExprKind::Str(StrLit::Bare(parts)) = leaf_value("x = $a-b+c") else { panic!() };
+    assert!(matches!(&parts[0], StrPart::Interp(name, _) if name == "a-b"));
+    assert!(matches!(&parts[1], StrPart::Lit(text) if text == "+c"));
+}
+
+#[test]
+fn only_one_item_per_line() {
+    for src in ["a = 1 b = 2", "f() f()", "n { } x = 1"] {
+        let err = parse_err(src);
+        assert_eq!(err.code().unwrap().to_string(), "scorium::parse::unexpected_token", "{src}");
+    }
+    parse_ok(
+        "n { x = 1 }
+if ok then x = 1 end
+x = 1 # comment",
+    );
+}
+
+#[test]
+fn bare_return_never_reads_the_next_line() {
+    let doc = parse_ok(
+        "fn f() { return }
+fn g() {
+    return
+    y = 1
+}
+fn h() {
+    return -- why
+}",
+    );
+    for item in &doc.items {
+        let ItemKind::FnDef(f) = &item.kind else { panic!() };
+        let ItemKind::Return(r) = &f.body[0].kind else { panic!() };
+        assert!(r.value.is_none());
+    }
+    let ItemKind::FnDef(g) = &doc.items[1].kind else { panic!() };
+    assert_eq!(g.body.len(), 2);
+}
+
+#[test]
+fn comparisons_do_not_chain() {
+    for src in ["x = 1 < 2 < 3", "x = a == b == c", "x = 1 + 1 == 2 ~= false"] {
+        let err = parse_err(src);
+        assert_eq!(err.code().unwrap().to_string(), "scorium::parse::unexpected_token", "{src}");
+    }
+    parse_ok(
+        "x = (1 < 2) == true
+y = a == b and c == d",
+    );
+}
+
+#[test]
+fn postfix_chains_and_list_operands() {
+    let ExprKind::Call(callee, _) = leaf_value("a = c.darken(0.5).lighten(0.5)") else { panic!() };
+    assert!(matches!(&callee.kind, ExprKind::Member(_, field, _) if field == "lighten"));
+    let ExprKind::Call(callee, _) = leaf_value("a = (c).darken(0.5)") else { panic!() };
+    assert!(matches!(&callee.kind, ExprKind::Member(_, field, _) if field == "darken"));
+    assert!(matches!(leaf_value("a = [1] ~= nil"), ExprKind::Binary(..)));
+    assert!(matches!(leaf_value("a = [one, two]"), ExprKind::List(_)));
 }

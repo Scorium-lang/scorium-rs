@@ -190,7 +190,9 @@ gaps = base * 2
 ### Rules
 
 - `@name` **defines** a variable. It only appears on its own line.
-- `$name` **interpolates** into a bare string.
+- `$name` **interpolates** into a bare string. The name is the longest
+  identifier after `$`, and identifiers may contain `-`: `$a-b` reads the
+  variable `a-b`, while `$mod+Return` reads `mod`.
 - `name` **references** a typed value inside an expression.
 - `@name` inside an expression is an error.
 - `$name` inside an expression is an error.
@@ -249,6 +251,9 @@ fallback = primary or secondary
 
 `and` and `or` use Lua semantics: they return one of their operands rather
 than a boolean.
+
+Comparisons do not chain: `1 < 2 < 3` and `a == b == c` are parse errors.
+Write `(1 < 2) == true` when a comparison result is itself compared.
 
 ### Function calls
 
@@ -388,6 +393,10 @@ fn double(x) {
 }
 total = double(5)
 ```
+
+`return` takes its value only from the same line. A `return` followed by a
+newline, a comment, `}` or `end` returns `nil`; it never reads the next
+line.
 
 `return` propagates through nested control-flow, node, and include bodies to
 the active function. Using it when no Scorium function is active is an error

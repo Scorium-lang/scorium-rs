@@ -23,6 +23,9 @@ struct Parser<'a> {
     pos: usize,
 }
 
+/// Left binding power shared by all comparison operators.
+const COMPARISON_BP: u8 = 5;
+
 /// The keywords that begin a statement, as opposed to a node/leaf name.
 fn statement_keyword(kind: &TokenKind) -> bool {
     matches!(
@@ -176,6 +179,25 @@ impl<'a> Parser<'a> {
             let blank = self.has_blank_line(boundary, next_start);
             items.push(self.parse_item(leading, blank)?);
             boundary = items.last().unwrap().span.end;
+            self.check_item_end(boundary)?;
+        }
+    }
+
+    /// An item ends at the end of its line (spec section 1). On the same
+    /// line after it only a comment, the `}` closing the enclosing body, or
+    /// `end`/`else`/`elseif` may follow, so `a = 1 b = 2` is an error.
+    fn check_item_end(&self, item_end: u32) -> Result<(), SyntaxError> {
+        let next = &self.tokens[self.pos.min(self.last_index())];
+        if next.kind.is_comment() || !self.same_line(item_end, next.span.start) {
+            return Ok(());
+        }
+        match next.kind {
+            TokenKind::RBrace | TokenKind::End | TokenKind::Else | TokenKind::Elseif | TokenKind::Eof => Ok(()),
+            ref other => Err(SyntaxError::UnexpectedToken {
+                expected: "a new line before the next item".into(),
+                found: other.describe(),
+                span: next.span,
+            }),
         }
     }
 
@@ -195,6 +217,7 @@ impl<'a> Parser<'a> {
             let blank = self.has_blank_line(boundary, next_start);
             items.push(self.parse_item(leading, blank)?);
             boundary = items.last().unwrap().span.end;
+            self.check_item_end(boundary)?;
         }
     }
 
@@ -324,9 +347,15 @@ impl<'a> Parser<'a> {
         Ok(ItemKind::Local(LocalStmt { name, name_span, value }))
     }
 
+    /// `return` takes its value only from the same line: a newline, a
+    /// comment, `}`, `end`, `else`, `elseif` or the end of input after it
+    /// means no value (spec section 1).
     fn parse_return(&mut self) -> Result<ItemKind, SyntaxError> {
-        self.bump(); // return
-        let ends_statement = matches!(self.peek().kind, TokenKind::End | TokenKind::Else | TokenKind::Elseif | TokenKind::Eof);
+        let keyword = self.bump(); // return
+        let next = &self.tokens[self.pos.min(self.last_index())];
+        let ends_statement = next.kind.is_comment()
+            || !self.same_line(keyword.span.end, next.span.start)
+            || matches!(next.kind, TokenKind::RBrace | TokenKind::End | TokenKind::Else | TokenKind::Elseif | TokenKind::Eof);
         let value = if ends_statement { None } else { Some(self.parse_value()?) };
         Ok(ItemKind::Return(ReturnStmt { value }))
     }
@@ -441,7 +470,9 @@ impl<'a> Parser<'a> {
     /// expression (`$name` and `@name` are errors there). See
     /// [`Self::parse_condition`] for why conditions/loop bounds differ.
     fn parse_value(&mut self) -> Result<Expr, SyntaxError> {
-        if !self.peek2().kind.continues_expression() {
+        // A list goes through the expression parser so it can be an
+        // operand (`[1] ~= nil`); its items are still value positions.
+        if !self.check(&TokenKind::LBracket) && !self.peek2().kind.continues_expression() {
             if let Some(expr) = self.try_parse_single_token_value()? {
                 return Ok(expr);
             }
@@ -518,12 +549,12 @@ impl<'a> Parser<'a> {
         Some(match kind {
             TokenKind::Or => (BinOp::Or, 1, 2),
             TokenKind::And => (BinOp::And, 3, 4),
-            TokenKind::EqEq => (BinOp::Eq, 5, 6),
-            TokenKind::NotEq => (BinOp::NotEq, 5, 6),
-            TokenKind::Lt => (BinOp::Lt, 5, 6),
-            TokenKind::Gt => (BinOp::Gt, 5, 6),
-            TokenKind::LtEq => (BinOp::LtEq, 5, 6),
-            TokenKind::GtEq => (BinOp::GtEq, 5, 6),
+            TokenKind::EqEq => (BinOp::Eq, COMPARISON_BP, 6),
+            TokenKind::NotEq => (BinOp::NotEq, COMPARISON_BP, 6),
+            TokenKind::Lt => (BinOp::Lt, COMPARISON_BP, 6),
+            TokenKind::Gt => (BinOp::Gt, COMPARISON_BP, 6),
+            TokenKind::LtEq => (BinOp::LtEq, COMPARISON_BP, 6),
+            TokenKind::GtEq => (BinOp::GtEq, COMPARISON_BP, 6),
             TokenKind::Plus => (BinOp::Add, 7, 8),
             TokenKind::Minus => (BinOp::Sub, 7, 8),
             TokenKind::Star => (BinOp::Mul, 9, 10),
@@ -535,10 +566,22 @@ impl<'a> Parser<'a> {
 
     fn parse_expr_bp(&mut self, min_bp: u8) -> Result<Expr, SyntaxError> {
         let mut lhs = self.parse_unary()?;
+        // Comparisons are non-associative: `1 < 2 < 3` is an error, not
+        // `(1 < 2) < 3`. A parenthesized comparison operand is fine.
+        let mut compared = false;
         while let Some((op, l_bp, r_bp)) = Self::binop(&self.peek().kind) {
             if l_bp < min_bp {
                 break;
             }
+            let is_comparison = l_bp == COMPARISON_BP;
+            if is_comparison && compared {
+                return Err(SyntaxError::UnexpectedToken {
+                    expected: "the end of the comparison (comparisons do not chain; add parentheses)".into(),
+                    found: self.peek().kind.describe(),
+                    span: self.current_span(),
+                });
+            }
+            compared = is_comparison;
             self.bump();
             let rhs = self.parse_expr_bp(r_bp)?;
             let span = lhs.span.join(rhs.span);
@@ -565,10 +608,36 @@ impl<'a> Parser<'a> {
         }
     }
 
+    /// A primary followed by any chain of calls and member suffixes:
+    /// `c.darken(0.5).lighten(0.5)`, `(c).darken(1)`. After `)`, a member
+    /// suffix is a word starting with `.` written directly against it.
     fn parse_postfix(&mut self) -> Result<Expr, SyntaxError> {
         let mut expr = self.parse_primary()?;
-        while self.check(&TokenKind::LParen) {
-            expr = self.parse_call_from(expr)?;
+        loop {
+            if self.check(&TokenKind::LParen) {
+                expr = self.parse_call_from(expr)?;
+                continue;
+            }
+            let previous = &self.tokens[self.pos.saturating_sub(1)];
+            let next = &self.tokens[self.pos.min(self.last_index())];
+            let TokenKind::BareWord(word) = &next.kind else { break };
+            let Some(fields) = word.strip_prefix('.') else { break };
+            if previous.kind != TokenKind::RParen || previous.span.end != next.span.start {
+                break;
+            }
+            if fields.is_empty() || fields.split('.').any(str::is_empty) {
+                return Err(SyntaxError::UnexpectedToken {
+                    expected: "a member name after `.`".into(),
+                    found: word.clone(),
+                    span: next.span,
+                });
+            }
+            let span = next.span;
+            for field in fields.split('.') {
+                let joined = expr.span.join(span);
+                expr = Expr::new(ExprKind::Member(Box::new(expr), field.to_string(), span), joined);
+            }
+            self.bump();
         }
         Ok(expr)
     }
@@ -670,7 +739,7 @@ impl<'a> Parser<'a> {
 /// text (`$mod+Return`) always is.
 fn classify_bare_word(word: &str, span: Span, in_expression: bool) -> Result<Expr, SyntaxError> {
     if let Some(name) = word.strip_prefix('$') {
-        if in_expression && !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        if in_expression && interp_name_len(name) == name.len() && !name.is_empty() {
             return Err(SyntaxError::DollarInExpression { name: name.to_string(), span });
         }
     }
@@ -684,9 +753,21 @@ fn classify_bare_word(word: &str, span: Span, in_expression: bool) -> Result<Exp
     Ok(Expr::new(ExprKind::Ident(word.to_string()), span))
 }
 
+/// The byte length of the `ident` at the start of `text` (spec section 1):
+/// a letter or `_`, then letters, digits, `_` and `-`. `0` if none.
+fn interp_name_len(text: &str) -> usize {
+    let mut chars = text.char_indices();
+    match chars.next() {
+        Some((_, c)) if c.is_alphabetic() || c == '_' => {}
+        _ => return 0,
+    }
+    chars.find(|(_, c)| !(c.is_alphanumeric() || *c == '_' || *c == '-')).map_or(text.len(), |(i, _)| i)
+}
+
 /// Splits a bare word's text into literal and `$name` interpolation
-/// parts. Each `$` starts an identifier run (alphanumeric/underscore);
-/// anything else is literal text, copied through unchanged.
+/// parts. Each `$` starts the longest `ident` run after it, so `$a-b`
+/// names `a-b` and `$mod+Return` names `mod`; anything else is literal
+/// text, copied through unchanged.
 fn parse_interpolated(text: &str, base_span: Span) -> StrLit {
     let mut parts = Vec::new();
     let mut lit = String::new();
@@ -695,7 +776,7 @@ fn parse_interpolated(text: &str, base_span: Span) -> StrLit {
     while let Some((i, c)) = chars.next() {
         if c == '$' {
             let rest = &text[i + 1..];
-            let name_len = rest.find(|c: char| !c.is_alphanumeric() && c != '_').unwrap_or(rest.len());
+            let name_len = interp_name_len(rest);
             if name_len == 0 {
                 lit.push('$');
                 continue;
