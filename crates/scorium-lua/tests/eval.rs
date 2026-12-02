@@ -652,3 +652,80 @@ fn pattern_functions_keep_lua_semantics() {
 }"#,
     );
 }
+
+fn include_err(base: &Path, src: &str, allow_parent_traversal: bool) -> scorium_lua::EvalErrorKind {
+    let source = Source::new("<test>", src);
+    let doc = scorium_core::parse(&source).unwrap();
+    let runtime = Runtime::with_options(RuntimeOptions {
+        include_policy: IncludePolicy { enabled: true, allow_parent_traversal },
+        ..RuntimeOptions::default()
+    })
+    .unwrap();
+    runtime.evaluate(&doc, &source, base).expect_err("expected an include error").kind
+}
+
+/// A relative spelling of `target` from the current directory (`../../..`
+/// up to the filesystem root, then down), so the base dir is relative.
+fn relative_from_cwd(target: &Path) -> std::path::PathBuf {
+    let cwd = std::env::current_dir().unwrap().canonicalize().unwrap();
+    let target = target.canonicalize().unwrap();
+    let mut relative = std::path::PathBuf::new();
+    for _ in cwd.components().skip(1) {
+        relative.push("..");
+    }
+    relative.join(target.strip_prefix("/").unwrap())
+}
+
+#[cfg(unix)]
+#[test]
+fn symlink_escapes_are_denied_for_relative_base_dirs() {
+    use std::os::unix::fs::symlink;
+
+    let root = std::env::temp_dir().join(format!("scorium-test-relative-base-{}", std::process::id()));
+    let base = root.join("base");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(root.join("outside.scor"), "value = exposed\n").unwrap();
+    symlink(root.join("outside.scor"), base.join("linked.scor")).unwrap();
+    let kind = include_err(&relative_from_cwd(&base), "include \"linked.scor\"", false);
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::IncludePathDenied { .. }), "{kind:?}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn parent_traversal_opt_in_still_denies_absolute_paths_and_symlink_escapes() {
+    use std::os::unix::fs::symlink;
+
+    let root = std::env::temp_dir().join(format!("scorium-test-traversal-{}", std::process::id()));
+    let base = root.join("project").join("conf");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::write(root.join("project").join("shared.scor"), "shared = 1\n").unwrap();
+    std::fs::write(root.join("secret.scor"), "secret = 1\n").unwrap();
+    symlink(root.join("secret.scor"), root.join("project").join("link.scor")).unwrap();
+
+    // `..` itself is allowed once the host opts in.
+    let source = Source::new("<test>", "include \"../shared.scor\"");
+    let doc = scorium_core::parse(&source).unwrap();
+    let runtime = Runtime::with_options(RuntimeOptions {
+        include_policy: IncludePolicy { enabled: true, allow_parent_traversal: true },
+        ..RuntimeOptions::default()
+    })
+    .unwrap();
+    let out = runtime.evaluate(&doc, &source, &base).unwrap();
+    assert_eq!(leaf(&out.entries, "shared"), &Value::Int(1));
+
+    // A symlink may not reach further than the path's own `..` climbs.
+    let kind = include_err(&base, "include \"../link.scor\"", true);
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::IncludePathDenied { .. }), "{kind:?}");
+    // Absolute paths stay denied.
+    let absolute = format!("include {:?}", root.join("secret.scor").display().to_string());
+    let kind = include_err(&base, &absolute, true);
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::IncludePathDenied { .. }), "{kind:?}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn filesystem_root_works_as_an_include_base() {
+    let kind = include_err(Path::new("/"), "include \"scorium-no-such-file-anywhere.scor\"", false);
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::IncludeIo { .. }), "{kind:?}");
+}

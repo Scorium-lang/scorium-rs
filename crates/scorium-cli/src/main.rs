@@ -102,10 +102,13 @@ fn load(path: &Path) -> Result<Source, ExitCode> {
 }
 
 /// The directory a file's relative `include "..."` paths resolve against.
-/// Falls back to the current directory for the (unusual) case of a file
-/// with no parent.
+/// A bare file name (`main.scor`) has an empty parent, which means the
+/// current directory.
 fn base_dir(path: &Path) -> &Path {
-    path.parent().unwrap_or(Path::new("."))
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
 }
 
 /// Reports a parse error through `miette` with the source excerpt attached.

@@ -248,7 +248,7 @@ use scorium_lua::{RuntimeOptions, IncludePolicy};
 let options = RuntimeOptions {
     include_policy: IncludePolicy {
         enabled: true,
-        allow_parent_traversal: false, // denies absolute, `..`, and symlink escapes
+        allow_parent_traversal: false, // denies `..`; absolute paths and symlink escapes are always denied
     },
     include_resolver: None,              // None = filesystem, honoring include_policy above
     max_loop_iterations: 1_000_000,      // total loop iters per evaluation

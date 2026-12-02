@@ -22,6 +22,14 @@ versions.
   element loops in `table.move`, `table.insert`, and `table.remove` count
   against the script instruction budget. A backtracking pattern or a huge
   `table.move` used to run unbounded inside a single VM instruction.
+- The include symlink check no longer fails open for a relative base
+  directory. `scorium eval main.scor` passed an empty base directory, the
+  canonicalization failed, and a symlink pointing outside the directory was
+  followed. Base directories are made absolute first, and canonicalization
+  failures deny the include.
+- `allow_parent_traversal = true` now allows `..` and nothing more: absolute
+  paths and symlink escapes beyond the levels the path climbs stay denied
+  (spec section 6). A base directory of `/` works.
 
 ## [0.1.4] - 2026-08-31
 

@@ -85,9 +85,16 @@ compiled chunks; allocation failure is reported as a `script_error`.
 `include "..."` is mediated by the host's `IncludePolicy`:
 
 - `enabled` (default `true`) -- the host can turn includes off entirely.
-- `allow_parent_traversal` (default `false`) -- when `false`, absolute paths,
-  `..` path components, and symlinks that resolve outside the including
-  file's directory are rejected.
+- `allow_parent_traversal` (default `false`) -- when `false`, `..` path
+  components are rejected. Setting it to `true` allows `..`, and nothing
+  else: absolute paths are always rejected, and the canonical target must
+  stay inside the including file's directory, lifted by as many levels as
+  the path's own `..` components climb. A symlink can never reach further
+  than the text of the path does.
+- Containment is checked on canonical paths. A relative or empty base
+  directory (a bare `main.scor` on the command line) is made absolute
+  first, and a base or target that cannot be canonicalized is denied
+  (a missing target still reports `include_io`).
 - Include **cycles** are detected and reported with the full include chain.
 - Relative paths resolve against the including file's directory.
 

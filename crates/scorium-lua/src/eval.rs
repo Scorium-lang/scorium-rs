@@ -295,22 +295,9 @@ impl<'rt> Evaluator<'rt> {
         }
 
         let include_path = Path::new(&path_str);
-        if !options.include_policy.allow_parent_traversal
-            && (include_path.is_absolute() || include_path.components().any(|c| c == Component::ParentDir))
-        {
-            return Err(self.err(EvalErrorKind::IncludePathDenied { path: path_str, span }));
-        }
         let resolved = self.base_dir.join(include_path);
-        // A relative path without `..` can still escape through a symlink.
-        // When the restrictive policy is active, compare canonical paths
-        // before opening the target. Missing targets continue to the normal
-        // IncludeIo diagnostic below.
-        if !options.include_policy.allow_parent_traversal {
-            if let (Ok(base), Ok(target)) = (self.base_dir.canonicalize(), resolved.canonicalize()) {
-                if !target.starts_with(&base) {
-                    return Err(self.err(EvalErrorKind::IncludePathDenied { path: path_str, span }));
-                }
-            }
+        if !include_allowed(&self.base_dir, include_path, &resolved, options.include_policy.allow_parent_traversal) {
+            return Err(self.err(EvalErrorKind::IncludePathDenied { path: path_str, span }));
         }
         let canonical = resolved.canonicalize().unwrap_or_else(|_| resolved.clone());
         if self.ancestors.contains(&canonical) {
@@ -717,6 +704,58 @@ impl<'rt> Evaluator<'rt> {
             ),
             span,
         }))
+    }
+}
+
+/// The include containment check (spec §6), enforced on canonical paths:
+///
+/// - an absolute (or drive/root-prefixed) path is always denied;
+/// - a `..` component is denied unless the host allows parent traversal;
+/// - the canonical target must stay inside the canonical base directory,
+///   lifted by as many levels as the path's own `..` components climb, so
+///   a symlink can never reach further than the text of the path does.
+///
+/// An empty or relative base directory is made absolute against the
+/// current directory first. Any failure to canonicalize the base, or the
+/// target for a reason other than "not found", denies the include. A
+/// missing target is let through so the read reports `include_io`.
+fn include_allowed(base_dir: &Path, include_path: &Path, resolved: &Path, allow_parent_traversal: bool) -> bool {
+    if include_path.components().any(|c| matches!(c, Component::Prefix(_) | Component::RootDir)) {
+        return false;
+    }
+    let mut depth = 0i64;
+    let mut lowest = 0i64;
+    for component in include_path.components() {
+        match component {
+            Component::ParentDir => {
+                if !allow_parent_traversal {
+                    return false;
+                }
+                depth -= 1;
+                lowest = lowest.min(depth);
+            }
+            Component::Normal(_) => depth += 1,
+            _ => {}
+        }
+    }
+    let Some(base) = absolute_dir(base_dir).and_then(|dir| dir.canonicalize().ok()) else { return false };
+    let climb = usize::try_from(-lowest).unwrap_or(usize::MAX);
+    let root = base.ancestors().nth(climb).or_else(|| base.ancestors().last()).unwrap_or(base.as_path()).to_path_buf();
+    let Some(target) = absolute_dir(resolved) else { return false };
+    match target.canonicalize() {
+        Ok(target) => target.starts_with(&root),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
+/// Makes `path` absolute against the current directory, treating an
+/// empty path (the parent of a bare file name) as `.`.
+fn absolute_dir(path: &Path) -> Option<PathBuf> {
+    let path = if path.as_os_str().is_empty() { Path::new(".") } else { path };
+    if path.is_absolute() {
+        Some(path.to_path_buf())
+    } else {
+        std::env::current_dir().ok().map(|cwd| cwd.join(path))
     }
 }
 
