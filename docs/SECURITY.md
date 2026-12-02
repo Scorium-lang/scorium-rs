@@ -41,17 +41,22 @@ allowlist, not by removing names from the full set of globals:
 
 | Allowed | |
 | --- | --- |
-| Base | `assert error ipairs next pairs pcall print rawequal rawget rawlen rawset select setmetatable tonumber tostring type warn xpcall _VERSION` |
-| `string` | everything except `dump` |
-| `table` | everything |
-| `math` | everything except `random`, `randomseed`, and the Lua 5.3 compatibility functions (`atan2 cosh sinh tanh pow frexp ldexp log10`) |
+| Base | `assert error ipairs next pairs pcall print rawequal rawget rawlen rawset select setmetatable tonumber tostring type xpcall _G _VERSION` |
+| `string` | `byte char find format gmatch gsub len lower match rep reverse sub upper` |
+| `table` | `concat insert move pack remove sort unpack` |
+| `math` | `abs acos asin atan ceil cos exp floor fmod huge log max maxinteger min mininteger modf pi sin sqrt tan tointeger type ult` |
+| `utf8` | `char charpattern codepoint codes len offset` |
+
+This is the Lua profile allowlist from the spec (section 6).
 
 Everything else is unreachable, including `load`, `loadfile`, `dofile`,
-`collectgarbage`, and `getmetatable`. `string.dump` is also removed from
-the state's shared `string` table, which strings reach through their
-metatable (`("").dump`). The host-registered values and functions in scope
-are added on top. `print` and `warn` never reach the host's stdout or stderr:
-their text becomes evaluation warnings.
+`collectgarbage`, `getmetatable`, `warn`, `string.dump`, `string.pack`,
+`math.random`, and the Lua 5.3 compatibility math functions. The state's
+shared `string` table, which strings reach through their metatable
+(`("").dump`), is cut down to the same allowlist. The host-registered values and functions in scope
+are added on top. `print` never reaches the host's stdout or stderr: each call
+becomes one message in `EvalOutput::log` (the log sink), which the CLI
+writes to stderr.
 
 ### Resource limits
 
@@ -66,7 +71,7 @@ The instruction limit is enforced by an instruction-counting hook that fires
 on every 1000th VM instruction; exceeding it raises a `script_error`.
 Exhaustion is terminal: the script's `pcall` and `xpcall` are wrapped so
 they re-raise the budget error instead of letting the script swallow it and
-keep running.
+keep running. A hit memory limit is latched and re-raised the same way.
 
 Some library functions do their work inside a single VM instruction, out of
 the hook's sight. `string.find`, `string.match`, `string.gmatch`, and

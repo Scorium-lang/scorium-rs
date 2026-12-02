@@ -51,7 +51,7 @@ fn script_print_does_not_corrupt_check_json() {
     let output = scorium(&dir, &["check", "main.scor", "--json"]);
     assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     let result: serde_json::Value = serde_json::from_slice(&output.stdout).expect("stdout is exactly one JSON value");
-    assert_eq!(result["diagnostics"][0]["severity"], "warning");
-    assert!(result["diagnostics"][0]["message"].as_str().unwrap().contains("INJECTED"));
+    assert_eq!(result["ok"], true);
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "INJECTED\n");
     std::fs::remove_dir_all(&dir).ok();
 }

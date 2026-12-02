@@ -111,6 +111,18 @@ fn base_dir(path: &Path) -> &Path {
     }
 }
 
+/// Writes the messages scripts printed to the log sink to stderr, one per
+/// line, in every mode (tooling contract: they never reach stdout).
+fn print_script_log(runtime: &Runtime, output: Option<&scorium_lua::EvalOutput>) {
+    let lines = match output {
+        Some(output) => output.log.clone(),
+        None => runtime.take_log(),
+    };
+    for line in lines {
+        eprintln!("{line}");
+    }
+}
+
 /// Reports a parse error through `miette` with the source excerpt attached.
 fn print_parse_error(err: scorium_core::SyntaxError, source: &Source) {
     eprintln!("{:?}", diagnostic::with_source(err, source));
@@ -213,7 +225,9 @@ fn run_check(path: &Path, json: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.evaluate(&doc, &source, base_dir(path)) {
+    let result = runtime.evaluate(&doc, &source, base_dir(path));
+    print_script_log(&runtime, result.as_ref().ok());
+    match result {
         Ok(output) => {
             if json {
                 let diagnostics = output
@@ -335,7 +349,9 @@ fn run_eval(path: &Path, json: bool) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    match runtime.evaluate(&doc, &source, base_dir(path)) {
+    let result = runtime.evaluate(&doc, &source, base_dir(path));
+    print_script_log(&runtime, result.as_ref().ok());
+    match result {
         Ok(output) => {
             for warning in &output.warnings {
                 eprintln!("warning: {warning}");

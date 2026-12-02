@@ -1,6 +1,6 @@
-//! Where a script's `print` and `warn` go: the evaluation's warnings, never
-//! the host's stdout or stderr (which would corrupt `--json` output and
-//! the LSP stream). The buffer is capped so a script printing in a loop
+//! Where a script's `print` (and, for host Lua functions, `warn`) goes:
+//! the evaluation's log sink, never the host's stdout or stderr (which
+//! would corrupt `--json` output and the LSP stream). The buffer is capped so a script printing in a loop
 //! cannot grow host memory outside the Lua memory limit.
 
 use std::cell::RefCell;
@@ -31,14 +31,14 @@ impl ScriptOutput {
         }
         if state.lines.len() >= MAX_LINES || state.bytes + line.len() > MAX_BYTES {
             state.truncated = true;
-            state.lines.push("script output truncated: too many print/warn calls".into());
+            state.lines.push("(script output truncated: too many print calls)".into());
             return;
         }
         state.bytes += line.len();
         state.lines.push(line);
     }
 
-    /// Takes the lines collected so far. The cap keeps counting across
+    /// Takes the messages collected so far. The cap keeps counting across
     /// takes until [`Self::reset`].
     pub(crate) fn take(&self) -> Vec<String> {
         std::mem::take(&mut self.state.borrow_mut().lines)
@@ -57,7 +57,7 @@ impl ScriptOutput {
             for value in args {
                 parts.push(tostring.call::<mlua::String>(value)?.to_string_lossy());
             }
-            output.push(format!("script print: {}", parts.join("\t")));
+            output.push(parts.join("\t"));
             Ok(())
         })
     }
@@ -88,7 +88,7 @@ impl ScriptOutput {
             if args.len() == 1 && text.starts_with('@') {
                 return Ok(());
             }
-            output.push(format!("script warn: {text}"));
+            output.push(text);
             Ok(())
         })
     }

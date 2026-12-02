@@ -11,13 +11,16 @@ versions.
 
 ### Security
 
-- `script { }` blocks run in an environment built from an allowlist. Before
-  this, `dofile` and `loadfile` were reachable and could read any file the
-  host process could read. `string.dump`, `math.random`, `math.randomseed`,
-  and the Lua 5.3 compatibility math functions are gone too.
-- A script can no longer catch its own instruction-budget error with
-  `pcall` or `xpcall` and loop forever. Exhaustion is latched and re-raised
-  until the block ends.
+- `script { }` blocks run in an environment built from the spec's Lua profile
+  allowlist. Before this, `dofile` and `loadfile` were reachable and could
+  read any file the host process could read. `warn`, `string.dump`,
+  `string.pack`/`packsize`/`unpack`, `math.random`, `math.randomseed`,
+  `math.deg`/`rad`, and the Lua 5.3 compatibility math functions are gone
+  too; `utf8` is added. String methods (`("x"):dump`) use the same
+  restricted `string` table.
+- A script can no longer catch its own instruction-budget or memory-limit
+  error with `pcall` or `xpcall` and loop forever. Exhaustion is latched and
+  re-raised until the block ends.
 - Lua pattern matching (`string.find`, `match`, `gmatch`, `gsub`) and the
   element loops in `table.move`, `table.insert`, and `table.remove` count
   against the script instruction budget. A backtracking pattern or a huge
@@ -33,11 +36,11 @@ versions.
 
 ### Fixed
 
-- Script `print` and `warn` no longer write to the host's stdout and stderr,
-  where they corrupted `check --json` output and the `scorium-lsp` message
-  stream. Their text is added to the evaluation's warnings
-  (`script print: ...`, `script warn: ...`), capped at 1000 lines or 64 KiB
-  per evaluation.
+- Script `print` no longer writes to the host's stdout, where it corrupted
+  `check --json` output and the `scorium-lsp` message stream. Each call is
+  one message in the new `EvalOutput::log` (`LoadedScorium::log`), capped
+  at 1000 messages or 64 KiB per evaluation; `Runtime::take_log` returns
+  the messages of a failed evaluation. The CLI writes them to stderr.
 
 ## [0.1.4] - 2026-08-31
 

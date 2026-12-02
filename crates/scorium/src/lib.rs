@@ -16,6 +16,8 @@ pub struct LoadedScorium {
     pub document: Document,
     pub entries: Vec<Entry>,
     pub warnings: Vec<String>,
+    /// Messages scripts printed to the log sink (see `EvalOutput::log`).
+    pub log: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -55,5 +57,5 @@ pub fn load_source_with_runtime(
 ) -> Result<LoadedScorium, LoadError> {
     let document = parse(&source)?;
     let output = runtime.evaluate(&document, &source, base_dir.as_ref())?;
-    Ok(LoadedScorium { source, document, entries: output.entries, warnings: output.warnings })
+    Ok(LoadedScorium { source, document, entries: output.entries, warnings: output.warnings, log: output.log })
 }

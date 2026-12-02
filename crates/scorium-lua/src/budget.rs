@@ -10,27 +10,29 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 pub(crate) const BUDGET_MESSAGE: &str = "script exceeded its instruction budget (sandbox execution limit)";
+pub(crate) const MEMORY_MESSAGE: &str = "script exceeded its memory limit (sandbox execution limit)";
 
 #[derive(Clone)]
 pub(crate) struct Budget {
     limit: u64,
     remaining: Rc<Cell<u64>>,
-    exhausted: Rc<Cell<bool>>,
+    /// The message to re-raise once a limit has run out.
+    exhausted: Rc<Cell<Option<&'static str>>>,
 }
 
 impl Budget {
     pub(crate) fn new(limit: u64) -> Self {
-        Self { limit, remaining: Rc::new(Cell::new(limit)), exhausted: Rc::new(Cell::new(false)) }
+        Self { limit, remaining: Rc::new(Cell::new(limit)), exhausted: Rc::new(Cell::new(None)) }
     }
 
     pub(crate) fn reset(&self) {
         self.remaining.set(self.limit);
-        self.exhausted.set(false);
+        self.exhausted.set(None);
     }
 
     /// Steps left before exhaustion (`0` once exhausted).
     pub(crate) fn remaining(&self) -> u64 {
-        if self.exhausted.get() {
+        if self.exhausted.get().is_some() {
             0
         } else {
             self.remaining.get()
@@ -50,23 +52,25 @@ impl Budget {
 
     /// Fails if the budget has already run out.
     pub(crate) fn check(&self) -> mlua::Result<()> {
-        if self.exhausted.get() {
-            Err(budget_error())
-        } else {
-            Ok(())
+        match self.exhausted.get() {
+            Some(message) => Err(mlua::Error::RuntimeError(message.into())),
+            None => Ok(()),
         }
     }
 
     /// Marks the budget as spent and returns the error to raise.
     pub(crate) fn exhaust(&self) -> mlua::Error {
         self.remaining.set(0);
-        self.exhausted.set(true);
-        budget_error()
+        self.exhausted.set(Some(BUDGET_MESSAGE));
+        mlua::Error::RuntimeError(BUDGET_MESSAGE.into())
     }
-}
 
-fn budget_error() -> mlua::Error {
-    mlua::Error::RuntimeError(BUDGET_MESSAGE.into())
+    /// Latches a memory-limit failure the same way, so `pcall` cannot
+    /// swallow it either.
+    pub(crate) fn exhaust_memory(&self) -> mlua::Error {
+        self.exhausted.set(Some(MEMORY_MESSAGE));
+        mlua::Error::RuntimeError(MEMORY_MESSAGE.into())
+    }
 }
 
 #[cfg(test)]

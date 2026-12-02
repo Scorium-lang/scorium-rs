@@ -396,7 +396,7 @@ fn script_cannot_reach_shared_vm_state_through_base_functions() {
 #[test]
 fn script_cannot_load_files_or_code() {
     let _entries = eval(
-        "script {\n    assert(dofile == nil)\n    assert(loadfile == nil)\n    assert(require == nil)\n    assert(string.dump == nil)\n    assert((\"\").dump == nil)\n}",
+        "script {\n    assert(dofile == nil)\n    assert(loadfile == nil)\n    assert(require == nil)\n    assert(string.dump == nil)\n    assert((\"\").dump == nil)\n    assert(string.pack == nil and (\"\").pack == nil and string.unpack == nil)\n    assert(warn == nil)\n    assert(utf8.len('h\\u{e9}') == 2)\n}",
     );
 }
 
@@ -417,14 +417,14 @@ fn script_cannot_read_a_file_through_loadfile() {
 #[test]
 fn script_environment_is_an_allowlist() {
     let _entries = eval(
-        "script {\n    local names = {}\n    for k in pairs(_G) do names[#names + 1] = k end\n    table.sort(names)\n    assert(table.concat(names, ' ') == '_G _VERSION assert error ipairs math next pairs pcall print rawequal rawget rawlen rawset select setmetatable string table tonumber tostring type warn xpcall', table.concat(names, ' '))\n}",
+        "script {\n    local names = {}\n    for k in pairs(_G) do names[#names + 1] = k end\n    table.sort(names)\n    assert(table.concat(names, ' ') == '_G _VERSION assert error ipairs math next pairs pcall print rawequal rawget rawlen rawset select setmetatable string table tonumber tostring type utf8 xpcall', table.concat(names, ' '))\n}",
     );
 }
 
 #[test]
 fn script_math_has_no_randomness_or_compat_functions() {
     let _entries = eval(
-        "script {\n    for _, name in ipairs({'random', 'randomseed', 'atan2', 'cosh', 'sinh', 'tanh', 'pow', 'frexp', 'ldexp', 'log10'}) do\n        assert(math[name] == nil, name)\n    end\n    assert(math.floor(2.5) == 2)\n}",
+        "script {\n    for _, name in ipairs({'random', 'randomseed', 'atan2', 'cosh', 'sinh', 'tanh', 'pow', 'frexp', 'ldexp', 'log10', 'deg', 'rad'}) do\n        assert(math[name] == nil, name)\n    end\n    assert(math.floor(2.5) == 2)\n}",
     );
 }
 
@@ -731,13 +731,22 @@ fn filesystem_root_works_as_an_include_base() {
 }
 
 #[test]
-fn script_print_and_warn_go_to_warnings() {
-    let source =
-        Source::new("<test>", "script {\n    print('hello', 1, nil)\n    warn('careful ', 'now')\n    warn('@on')\n}\nx = 1");
+fn script_print_goes_to_the_log_sink() {
+    let source = Source::new("<test>", "script {\n    print('hello', 1, 2.5, nil, true)\n    print()\n}\nx = 1");
     let doc = scorium_core::parse(&source).unwrap();
     let runtime = Runtime::new().unwrap();
     let out = runtime.evaluate(&doc, &source, Path::new(".")).unwrap();
-    assert_eq!(out.warnings, vec!["script print: hello\t1\tnil".to_string(), "script warn: careful now".to_string()]);
+    assert_eq!(out.log, vec!["hello\t1\t2.5\tnil\ttrue".to_string(), String::new()]);
+    assert!(out.warnings.is_empty());
+}
+
+#[test]
+fn script_log_survives_a_failed_evaluation() {
+    let source = Source::new("<test>", "script {\n    print('before')\n    error('boom')\n}");
+    let doc = scorium_core::parse(&source).unwrap();
+    let runtime = Runtime::new().unwrap();
+    runtime.evaluate(&doc, &source, Path::new(".")).unwrap_err();
+    assert_eq!(runtime.take_log(), vec!["before".to_string()]);
 }
 
 #[test]
@@ -746,6 +755,16 @@ fn script_output_is_capped() {
     let doc = scorium_core::parse(&source).unwrap();
     let runtime = Runtime::new().unwrap();
     let out = runtime.evaluate(&doc, &source, Path::new(".")).unwrap();
-    assert!(out.warnings.len() <= 1001, "{}", out.warnings.len());
-    assert!(out.warnings.last().unwrap().contains("truncated"));
+    assert!(out.log.len() <= 1001, "{}", out.log.len());
+    assert!(out.log.last().unwrap().contains("truncated"));
+}
+
+#[test]
+fn memory_limit_cannot_be_caught_by_pcall() {
+    let options = RuntimeOptions { max_lua_memory_bytes: 1024 * 1024, ..RuntimeOptions::default() };
+    let kind = eval_err_with_options(
+        "script {\n    local ok = pcall(string.rep, 'x', 16 * 1024 * 1024)\n    error('survived: ' .. tostring(ok))\n}",
+        options,
+    );
+    assert!(kind.to_string().contains("memory limit"), "{kind}");
 }

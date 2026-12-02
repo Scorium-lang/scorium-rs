@@ -14,7 +14,8 @@ use crate::budget::Budget;
 use crate::script_output::ScriptOutput;
 use crate::{lua_strlib, lua_tablelib};
 
-/// Base functions and values a script can see.
+/// Base functions and values a script can see (spec section 6). `print`
+/// is the log-sink version installed by [`harden`].
 const BASE_ALLOWLIST: &[&str] = &[
     "assert",
     "error",
@@ -32,22 +33,21 @@ const BASE_ALLOWLIST: &[&str] = &[
     "tonumber",
     "tostring",
     "type",
-    "warn",
     "xpcall",
     "_VERSION",
 ];
 
-/// `string` without `dump` (which serializes bytecode).
-const STRING_ALLOWLIST: &[&str] = &[
-    "byte", "char", "find", "format", "gmatch", "gsub", "len", "lower", "match", "pack", "packsize", "rep", "reverse", "sub",
-    "unpack", "upper",
-];
+/// `string` without `dump` (bytecode) and without `pack`, `packsize` and
+/// `unpack`, which the Lua profile leaves out.
+const STRING_ALLOWLIST: &[&str] =
+    &["byte", "char", "find", "format", "gmatch", "gsub", "len", "lower", "match", "rep", "reverse", "sub", "upper"];
 
 const TABLE_ALLOWLIST: &[&str] = &["concat", "insert", "move", "pack", "remove", "sort", "unpack"];
 
-/// `math` without `random`/`randomseed` (nondeterministic) and without the
+/// `math` without `random`/`randomseed` (nondeterministic), without the
 /// Lua 5.3 compatibility functions (`atan2`, `cosh`, `sinh`, `tanh`, `pow`,
-/// `frexp`, `ldexp`, `log10`) the vendored build still carries.
+/// `frexp`, `ldexp`, `log10`) the vendored build still carries, and
+/// without `deg`/`rad`, which the Lua profile leaves out.
 const MATH_ALLOWLIST: &[&str] = &[
     "abs",
     "acos",
@@ -55,7 +55,6 @@ const MATH_ALLOWLIST: &[&str] = &[
     "atan",
     "ceil",
     "cos",
-    "deg",
     "exp",
     "floor",
     "fmod",
@@ -67,7 +66,6 @@ const MATH_ALLOWLIST: &[&str] = &[
     "mininteger",
     "modf",
     "pi",
-    "rad",
     "sin",
     "sqrt",
     "tan",
@@ -76,6 +74,8 @@ const MATH_ALLOWLIST: &[&str] = &[
     "ult",
 ];
 
+const UTF8_ALLOWLIST: &[&str] = &["char", "charpattern", "codepoint", "codes", "len", "offset"];
+
 /// Hardens the state's own library tables before the template copies
 /// them. Every string shares one metatable whose `__index` is the state's
 /// real `string` table, so `("").dump` would find `string.dump` even
@@ -83,16 +83,23 @@ const MATH_ALLOWLIST: &[&str] = &[
 /// calls the real `string.find`. The pattern functions and the looping
 /// `table` functions are replaced with versions that charge their work to
 /// the instruction budget (see `lua_strlib.rs` and `lua_tablelib.rs`),
-/// and `print`/`warn` are routed to the evaluation's warnings.
+/// and `print`/`warn` are routed to the evaluation's log sink.
 pub(crate) fn harden(lua: &Lua, budget: &Budget, memory_limit: usize, output: &ScriptOutput) -> mlua::Result<()> {
     let globals = lua.globals();
     // `print` and `warn` would otherwise write to the host's stdout and
     // stderr. They are replaced in the state's globals too, so host Lua
-    // functions get the same behaviour.
+    // functions get the same behaviour; scripts only see `print`.
     globals.raw_set("print", output.print_function(lua)?)?;
     globals.raw_set("warn", output.warn_function(lua)?)?;
     let string: Table = globals.raw_get("string")?;
-    string.raw_set("dump", LuaValue::Nil)?;
+    let names: Vec<LuaValue> =
+        string.pairs::<LuaValue, LuaValue>().map(|pair| pair.map(|(k, _)| k)).collect::<mlua::Result<_>>()?;
+    for name in names {
+        let allowed = matches!(&name, LuaValue::String(s) if STRING_ALLOWLIST.iter().any(|n| s.as_bytes() == n.as_bytes()));
+        if !allowed {
+            string.raw_set(name, LuaValue::Nil)?;
+        }
+    }
     lua_strlib::install(lua, &string, budget, memory_limit)?;
     let table: Table = globals.raw_get("table")?;
     lua_tablelib::install(lua, &table, budget)
@@ -110,7 +117,9 @@ pub(crate) fn template(lua: &Lua, budget: &Budget) -> mlua::Result<Table> {
         let protected_call: Function = globals.raw_get(name)?;
         env.raw_set(name, budget_aware(lua, protected_call, budget.clone())?)?;
     }
-    for (library, names) in [("string", STRING_ALLOWLIST), ("table", TABLE_ALLOWLIST), ("math", MATH_ALLOWLIST)] {
+    for (library, names) in
+        [("string", STRING_ALLOWLIST), ("table", TABLE_ALLOWLIST), ("math", MATH_ALLOWLIST), ("utf8", UTF8_ALLOWLIST)]
+    {
         let source: Table = globals.raw_get(library)?;
         let copy = lua.create_table()?;
         for name in names {
@@ -121,14 +130,19 @@ pub(crate) fn template(lua: &Lua, budget: &Budget) -> mlua::Result<Table> {
     Ok(env)
 }
 
-/// Wraps `pcall`/`xpcall` so a spent instruction budget is raised again
-/// after the protected call returns. Without this a script could catch
-/// the budget error and keep running forever
+/// Wraps `pcall`/`xpcall` so a spent instruction budget, or a hit memory
+/// limit, is raised again after the protected call returns. Without this a
+/// script could catch the error and keep running forever
 /// (`while true do pcall(function() while true do end end) end`).
 fn budget_aware(lua: &Lua, protected_call: Function, budget: Budget) -> mlua::Result<Function> {
     lua.create_function(move |_, args: MultiValue| {
         let results: MultiValue = protected_call.call(args)?;
         budget.check()?;
+        if let (Some(LuaValue::Boolean(false)), Some(LuaValue::String(message))) = (results.front(), results.get(1)) {
+            if message.as_bytes().ends_with(b"not enough memory") {
+                return Err(budget.exhaust_memory());
+            }
+        }
         Ok(results)
     })
 }

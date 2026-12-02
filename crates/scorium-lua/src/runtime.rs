@@ -102,6 +102,10 @@ impl Default for RuntimeOptions {
 pub struct EvalOutput {
     pub entries: Vec<Entry>,
     pub warnings: Vec<String>,
+    /// Messages scripts sent to the log sink with `print`, in order. They
+    /// never go to the process's stdout or stderr; a command-line host
+    /// writes them to stderr itself.
+    pub log: Vec<String>,
 }
 
 /// A sandboxed evaluation environment: a restricted Lua state (no `io`,
@@ -123,7 +127,7 @@ impl Runtime {
     }
 
     pub fn with_options(options: RuntimeOptions) -> Result<Self, mlua::Error> {
-        let lua = Lua::new_with(StdLib::MATH | StdLib::STRING | StdLib::TABLE, LuaOptions::default())?;
+        let lua = Lua::new_with(StdLib::MATH | StdLib::STRING | StdLib::TABLE | StdLib::UTF8, LuaOptions::default())?;
         lua.set_memory_limit(options.max_lua_memory_bytes)?;
         let budget = Budget::new(options.max_script_instructions);
         {
@@ -184,8 +188,11 @@ impl Runtime {
         &self.script_template
     }
 
-    /// Lines written by `print`/`warn` since the last call.
-    pub(crate) fn take_script_output(&self) -> Vec<String> {
+    /// Takes the log-sink messages (`print` output) collected since the
+    /// last evaluation started. A successful evaluation already returns
+    /// them in [`EvalOutput::log`]; after a failed one, call this to get
+    /// the messages printed before the failure.
+    pub fn take_log(&self) -> Vec<String> {
         self.script_output.take()
     }
 
@@ -202,6 +209,6 @@ impl Runtime {
         self.script_output.reset();
         let evaluator = Evaluator::new(self, source.clone(), base_dir.to_path_buf());
         let (entries, warnings) = evaluator.run(doc)?;
-        Ok(EvalOutput { entries, warnings })
+        Ok(EvalOutput { entries, warnings, log: self.script_output.take() })
     }
 }
