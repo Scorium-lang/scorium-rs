@@ -41,6 +41,12 @@ versions.
 
 ### Fixed
 
+- Deeply nested input (`((((...))))` thousands deep, long unary chains,
+  deeply nested nodes) raises the new `scorium::parse::nesting_too_deep`
+  instead of overflowing the stack and aborting the process. The limit
+  defaults to 256 levels; `scorium_core::parse_with_nesting_limit` and
+  `RuntimeOptions::max_nesting_depth` set it. Binary operands count, so
+  `1 + 2 + 3` uses two levels.
 - `scorium fmt` follows spec section 4: a unary operand that is itself an
   operator expression keeps its parentheses (`-(-1)`, `not (not x)`, and
   `- -y` prints as `-(-y)` instead of the comment `--y`); a comparison

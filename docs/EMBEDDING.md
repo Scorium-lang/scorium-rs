@@ -255,10 +255,16 @@ let options = RuntimeOptions {
     max_function_call_depth: 256,        // nested Scorium `fn` calls
     max_script_instructions: 50_000_000, // Lua VM instrs per script block
     max_lua_memory_bytes: 64 * 1024 * 1024, // Lua-owned memory per runtime
+    max_nesting_depth: 256,              // syntax nesting in included files
 };
 ```
 
-The Lua state is opened with `math`, `string`, and `table` only. There is no
+Parse the entry document with the same limit,
+`scorium_core::parse_with_nesting_limit(&source, options.max_nesting_depth)`;
+plain `parse` uses the default of 256. Deeper input raises
+`scorium::parse::nesting_too_deep` instead of overflowing the stack.
+
+The Lua state is opened with `math`, `string`, `table` and `utf8` only. There is no
 `io`, `os`, `package`, `debug`, process spawning, filesystem access, or
 networking. See [SECURITY.md](./SECURITY.md).
 

@@ -13,14 +13,23 @@ use crate::diagnostic::SyntaxError;
 use crate::span::Span;
 use crate::token::{CommentStyle, Token, TokenKind};
 
-pub fn parse(src: &str, tokens: Vec<Token>) -> Result<Document, SyntaxError> {
-    Parser::new(src, tokens).parse_document()
+pub fn parse(src: &str, tokens: Vec<Token>, max_depth: usize) -> Result<Document, SyntaxError> {
+    Parser::new(src, tokens, max_depth).parse_document()
 }
 
+/// Nesting is tracked two ways (spec section 6, Nesting depth). `depth`
+/// counts the levels open around the construct being parsed and is
+/// checked on the way down, which keeps recursion bounded. `height` is
+/// the number of levels inside the expression most recently parsed;
+/// it covers left-nested binary chains (`1 + 2 + 3`), which the
+/// precedence loop builds without recursing.
 struct Parser<'a> {
     src: &'a str,
     tokens: Vec<Token>,
     pos: usize,
+    depth: usize,
+    max_depth: usize,
+    height: usize,
 }
 
 /// Left binding power shared by all comparison operators.
@@ -42,8 +51,29 @@ fn statement_keyword(kind: &TokenKind) -> bool {
 }
 
 impl<'a> Parser<'a> {
-    fn new(src: &'a str, tokens: Vec<Token>) -> Self {
-        Self { src, tokens, pos: 0 }
+    fn new(src: &'a str, tokens: Vec<Token>, max_depth: usize) -> Self {
+        Self { src, tokens, pos: 0, depth: 0, max_depth, height: 0 }
+    }
+
+    /// Opens one nesting level at `span`.
+    fn enter(&mut self, span: Span) -> Result<(), SyntaxError> {
+        self.depth += 1;
+        if self.depth > self.max_depth {
+            return Err(SyntaxError::NestingTooDeep { limit: self.max_depth, span });
+        }
+        Ok(())
+    }
+
+    fn leave(&mut self) {
+        self.depth -= 1;
+    }
+
+    /// Checks an expression of `height` levels built at the current depth.
+    fn check_height(&self, height: usize, span: Span) -> Result<(), SyntaxError> {
+        if self.depth + height > self.max_depth {
+            return Err(SyntaxError::NestingTooDeep { limit: self.max_depth, span });
+        }
+        Ok(())
     }
 
     // -- low-level token access ------------------------------------------
@@ -207,6 +237,13 @@ impl<'a> Parser<'a> {
     /// comments right before the closing keyword/brace). Those are also
     /// kept on the last item's [`Trivia::closing`] for the formatter.
     fn parse_block(&mut self, stop: &[TokenKind]) -> Result<(Vec<Item>, Vec<Comment>), SyntaxError> {
+        self.enter(self.current_span())?;
+        let block = self.parse_block_items(stop);
+        self.leave();
+        block
+    }
+
+    fn parse_block_items(&mut self, stop: &[TokenKind]) -> Result<(Vec<Item>, Vec<Comment>), SyntaxError> {
         let mut items: Vec<Item> = Vec::new();
         let mut boundary = self.tokens[self.pos.min(self.last_index())].span.start;
         loop {
@@ -480,6 +517,7 @@ impl<'a> Parser<'a> {
         // operand (`[1] ~= nil`); its items are still value positions.
         if !self.check(&TokenKind::LBracket) && !self.peek2().kind.continues_expression() {
             if let Some(expr) = self.try_parse_single_token_value()? {
+                self.height = 0;
                 return Ok(expr);
             }
         }
@@ -517,10 +555,13 @@ impl<'a> Parser<'a> {
 
     fn parse_list(&mut self) -> Result<Expr, SyntaxError> {
         let open = self.expect(TokenKind::LBracket, "`[`")?;
+        self.enter(open.span)?;
         let mut items = Vec::new();
+        let mut height = 0;
         if !self.check(&TokenKind::RBracket) {
             loop {
                 items.push(self.parse_value()?);
+                height = height.max(self.height);
                 if self.check(&TokenKind::Comma) {
                     self.bump();
                     if self.check(&TokenKind::RBracket) {
@@ -532,6 +573,8 @@ impl<'a> Parser<'a> {
             }
         }
         let close = self.expect(TokenKind::RBracket, "`]` to close the list")?;
+        self.leave();
+        self.height = height + 1;
         Ok(Expr::new(ExprKind::List(items), open.span.join(close.span)))
     }
 
@@ -572,6 +615,7 @@ impl<'a> Parser<'a> {
 
     fn parse_expr_bp(&mut self, min_bp: u8) -> Result<Expr, SyntaxError> {
         let mut lhs = self.parse_unary()?;
+        let mut height = self.height;
         // Comparisons are non-associative: `1 < 2 < 3` is an error, not
         // `(1 < 2) < 3`. A parenthesized comparison operand is fine.
         let mut compared = false;
@@ -588,27 +632,31 @@ impl<'a> Parser<'a> {
                 });
             }
             compared = is_comparison;
-            self.bump();
+            let op_token = self.bump();
+            // Both operands sit one level inside the operator.
+            self.enter(op_token.span)?;
             let rhs = self.parse_expr_bp(r_bp)?;
+            self.leave();
+            height = height.max(self.height) + 1;
+            self.check_height(height, op_token.span)?;
             let span = lhs.span.join(rhs.span);
             lhs = Expr::new(ExprKind::Binary(op, Box::new(lhs), Box::new(rhs)), span);
         }
+        self.height = height;
         Ok(lhs)
     }
 
     fn parse_unary(&mut self) -> Result<Expr, SyntaxError> {
         match &self.peek().kind {
-            TokenKind::Minus => {
+            TokenKind::Minus | TokenKind::Not => {
                 let t = self.bump();
+                let op = if t.kind == TokenKind::Minus { UnOp::Neg } else { UnOp::Not };
+                self.enter(t.span)?;
                 let operand = self.parse_unary()?;
+                self.leave();
+                self.height += 1;
                 let span = t.span.join(operand.span);
-                Ok(Expr::new(ExprKind::Unary(UnOp::Neg, Box::new(operand)), span))
-            }
-            TokenKind::Not => {
-                let t = self.bump();
-                let operand = self.parse_unary()?;
-                let span = t.span.join(operand.span);
-                Ok(Expr::new(ExprKind::Unary(UnOp::Not, Box::new(operand)), span))
+                Ok(Expr::new(ExprKind::Unary(op, Box::new(operand)), span))
             }
             _ => self.parse_postfix(),
         }
@@ -619,9 +667,11 @@ impl<'a> Parser<'a> {
     /// suffix is a word starting with `.` written directly against it.
     fn parse_postfix(&mut self) -> Result<Expr, SyntaxError> {
         let mut expr = self.parse_primary()?;
+        let mut height = self.height;
         loop {
             if self.check(&TokenKind::LParen) {
                 expr = self.parse_call_from(expr)?;
+                height = height.max(self.height);
                 continue;
             }
             let previous = &self.tokens[self.pos.saturating_sub(1)];
@@ -645,15 +695,22 @@ impl<'a> Parser<'a> {
             }
             self.bump();
         }
+        self.height = height;
         Ok(expr)
     }
 
+    /// Parses `( args )` after `callee`. Leaves in `height` the levels the
+    /// argument list uses (one for the list itself plus its deepest
+    /// argument), not counting the callee.
     fn parse_call_from(&mut self, callee: Expr) -> Result<Expr, SyntaxError> {
         let open = self.expect(TokenKind::LParen, "`(`")?;
+        self.enter(open.span)?;
         let mut args = Vec::new();
+        let mut height = 0;
         if !self.check(&TokenKind::RParen) {
             loop {
                 args.push(self.parse_value()?);
+                height = height.max(self.height);
                 if self.check(&TokenKind::Comma) {
                     self.bump();
                 } else {
@@ -662,13 +719,15 @@ impl<'a> Parser<'a> {
             }
         }
         let close = self.expect(TokenKind::RParen, "`)` to close the argument list")?;
-        let _ = open;
+        self.leave();
+        self.height = height + 1;
         let span = callee.span.join(close.span);
         Ok(Expr::new(ExprKind::Call(Box::new(callee), args), span))
     }
 
     fn parse_primary(&mut self) -> Result<Expr, SyntaxError> {
         let tok = self.peek().clone();
+        self.height = 0;
         match &tok.kind {
             TokenKind::Int(n) => {
                 self.bump();
@@ -707,8 +766,11 @@ impl<'a> Parser<'a> {
             TokenKind::LBracket => self.parse_list(),
             TokenKind::LParen => {
                 self.bump();
+                self.enter(tok.span)?;
                 let inner = self.parse_expr_bp(0)?;
                 self.expect(TokenKind::RParen, "`)` to close the parenthesized expression")?;
+                self.leave();
+                self.height += 1;
                 Ok(inner)
             }
             TokenKind::At => {

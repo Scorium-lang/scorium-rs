@@ -350,7 +350,7 @@ impl<'rt> Evaluator<'rt> {
         let text = std::fs::read_to_string(&resolved)
             .map_err(|e| self.err(EvalErrorKind::IncludeIo { path: path_str.clone(), message: e.to_string(), span }))?;
         let included_source = Source::new(resolved.display().to_string(), text);
-        let doc = scorium_core::parse(&included_source)
+        let doc = scorium_core::parse_with_nesting_limit(&included_source, self.runtime.options().max_nesting_depth)
             .map_err(|e| self.err(EvalErrorKind::IncludeParse { path: path_str.clone(), message: e.to_string(), span }))?;
 
         self.emit(Entry::Include(IncludeEntry { path: path_str, resolved_path: Some(resolved.clone()), span }));
@@ -390,7 +390,7 @@ impl<'rt> Evaluator<'rt> {
             .load(&resolved.key)
             .map_err(|message| self.err(EvalErrorKind::IncludeIo { path: path_str.clone(), message, span }))?;
         let included_source = Source::new(resolved.key.clone(), text);
-        let doc = scorium_core::parse(&included_source)
+        let doc = scorium_core::parse_with_nesting_limit(&included_source, self.runtime.options().max_nesting_depth)
             .map_err(|e| self.err(EvalErrorKind::IncludeParse { path: path_str.clone(), message: e.to_string(), span }))?;
 
         self.emit(Entry::Include(IncludeEntry { path: path_str, resolved_path: Some(canonical.clone()), span }));

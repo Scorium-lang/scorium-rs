@@ -84,6 +84,10 @@ pub struct RuntimeOptions {
     /// strings, tables, compiled chunks, and other Lua-owned memory across
     /// an evaluation runtime. Set to `0` to disable the memory limit.
     pub max_lua_memory_bytes: usize,
+    /// Nesting limit used when parsing included files (see
+    /// `scorium_core::parse_with_nesting_limit`). Hosts parse the entry
+    /// document themselves and should pass the same limit there.
+    pub max_nesting_depth: usize,
 }
 
 impl Default for RuntimeOptions {
@@ -95,6 +99,7 @@ impl Default for RuntimeOptions {
             max_function_call_depth: 256,
             max_script_instructions: 50_000_000,
             max_lua_memory_bytes: 64 * 1024 * 1024,
+            max_nesting_depth: scorium_core::DEFAULT_MAX_NESTING_DEPTH,
         }
     }
 }

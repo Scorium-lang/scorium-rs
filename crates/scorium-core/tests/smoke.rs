@@ -446,3 +446,50 @@ fn postfix_chains_and_list_operands() {
     assert!(matches!(leaf_value("a = [1] ~= nil"), ExprKind::Binary(..)));
     assert!(matches!(leaf_value("a = [one, two]"), ExprKind::List(_)));
 }
+
+fn nesting_err(src: &str, limit: usize) -> bool {
+    let source = Source::new("<test>", src);
+    match scorium_core::parse_with_nesting_limit(&source, limit) {
+        Ok(_) => false,
+        Err(error) => {
+            assert_eq!(error.code().unwrap().to_string(), "scorium::parse::nesting_too_deep", "{src}: {error}");
+            true
+        }
+    }
+}
+
+/// Runs `f` on a thread with a main-thread-sized stack. A debug build
+/// uses several KiB of stack per nesting level, more than the 2 MiB a
+/// test thread gets at the default limit of 256.
+fn with_main_thread_stack(f: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(f).unwrap().join().unwrap();
+}
+
+#[test]
+fn nesting_depth_is_limited() {
+    with_main_thread_stack(check_nesting_depth);
+}
+
+fn check_nesting_depth() {
+    assert!(!nesting_err("x = ((((((((1))))))))", 8));
+    assert!(nesting_err("x = (((((((((1)))))))))", 8));
+    assert!(nesting_err("x = [[[[[[[[[1]]]]]]]]]", 8));
+    assert!(nesting_err("x = - - - - - - - - - 1", 8));
+    assert!(!nesting_err("x = - - - - - - - - 1", 8));
+    assert!(nesting_err("n {\n    if true then\n        x = [(- (1))]\n    end\n}", 5));
+    // Binary operands count: `1 + 2 + 3` is two levels.
+    assert!(!nesting_err("x = 1 + 2 + 3", 2));
+    assert!(nesting_err("x = 1 + 2 + 3 + 4", 2));
+    assert!(nesting_err("x = f(g(h(1)))", 2));
+    let mut nodes = String::new();
+    for i in 0..9 {
+        nodes.push_str(&format!("n{i} {{\n"));
+    }
+    nodes.push_str(&"}\n".repeat(9));
+    assert!(nesting_err(&nodes, 8));
+    // Very deep input is a diagnostic, not a stack overflow.
+    let deep = format!("x = {}1{}", "(".repeat(100_000), ")".repeat(100_000));
+    assert!(nesting_err(&deep, 256));
+    let deep = format!("x = {}1", "- ".repeat(100_000));
+    assert!(nesting_err(&deep, 256));
+}

@@ -84,6 +84,14 @@ pub enum SyntaxError {
         span: Span,
     },
 
+    #[error("constructs are nested more than {limit} levels deep")]
+    #[diagnostic(code(scorium::parse::nesting_too_deep), help("split the expression or the nested blocks into smaller parts"))]
+    NestingTooDeep {
+        limit: usize,
+        #[label("this opens level {}", limit + 1)]
+        span: Span,
+    },
+
     #[error("unexpected end of file: {context}")]
     #[diagnostic(code(scorium::parse::unexpected_eof))]
     UnexpectedEof {
@@ -106,6 +114,7 @@ impl SyntaxError {
             | Self::AtInExpression { span, .. }
             | Self::DollarInExpression { span, .. }
             | Self::ReservedWord { span, .. }
+            | Self::NestingTooDeep { span, .. }
             | Self::UnexpectedEof { span, .. } => *span,
         }
     }

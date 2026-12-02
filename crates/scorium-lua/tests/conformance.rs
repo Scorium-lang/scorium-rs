@@ -70,6 +70,17 @@ fn stable_v0_2_1_conformance_corpus() {
 #[test]
 fn next_conformance_corpus() {
     let Some(root) = std::env::var_os("SCORIUM_NEXT_FIXTURES").map(PathBuf::from) else { return };
+    // Debug builds need more stack per nesting level than a test thread
+    // has; give the corpus the stack of a main thread.
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || run_next_corpus(root)).unwrap().join().unwrap();
+}
+
+/// Draft fixtures that would abort the whole test process. A Scorium
+/// `fn` call takes a few KiB of host stack, so 5000 nested calls do not
+/// fit in 8 MiB.
+const KNOWN_STACK_OVERFLOWS: &[&str] = &["sandbox/deep-recursion-within-configured-depth.json"];
+
+fn run_next_corpus(root: PathBuf) {
     let mut fixture_paths = Vec::new();
     for category in ["values", "evaluation", "diagnostics", "formatter", "sandbox", "schema", "script"] {
         let Ok(entries) = fs::read_dir(root.join(category)) else { continue };
@@ -82,8 +93,9 @@ fn next_conformance_corpus() {
     }
     let mut failures = Vec::new();
     for path in &fixture_paths {
-        if std::env::var("TMP_SKIP").is_ok_and(|skip| skip.split(',').any(|s| path.to_string_lossy().contains(s))) {
-            failures.push(format!("SKIPPED {}", path.display()));
+        let relative = path.strip_prefix(&root).unwrap_or(path);
+        if KNOWN_STACK_OVERFLOWS.iter().any(|known| relative == Path::new(known)) {
+            failures.push(format!("{}: not run, it overflows the host stack", relative.display()));
             continue;
         }
         if let Err(error) = run_fixture(path) {
@@ -238,7 +250,7 @@ fn evaluate_fixture(fixture: &Json) -> Result<Evaluated, String> {
         (Source::new(entry_path.display().to_string(), contents), base)
     };
 
-    let document = match scorium_core::parse(&source) {
+    let document = match scorium_core::parse_with_nesting_limit(&source, runtime.options().max_nesting_depth) {
         Ok(document) => document,
         Err(error) => return Ok((Err(diagnostic_code(&error)), Vec::new(), Vec::new())),
     };
@@ -288,6 +300,9 @@ fn runtime_options(value: Option<&Json>) -> Result<(RuntimeOptions, HostSetup), 
                 options.max_function_call_depth = number.try_into().map_err(|_| format!("option {key} exceeds u32"))?;
             }
             "max_script_instructions" => options.max_script_instructions = number,
+            "max_nesting_depth" => {
+                options.max_nesting_depth = number.try_into().map_err(|_| format!("option {key} exceeds usize"))?;
+            }
             "max_script_memory_bytes" => {
                 options.max_lua_memory_bytes = number.try_into().map_err(|_| format!("option {key} exceeds usize"))?;
             }

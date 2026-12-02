@@ -57,6 +57,7 @@ A diagnostic includes:
 | `scorium::parse::dollar_in_expression` | `$name` used inside an expression. Use `name`. |
 | `scorium::parse::reserved_word` | A reserved word used as a node name. |
 | `scorium::parse::unexpected_eof` | Input ended before a construct was complete. |
+| `scorium::parse::nesting_too_deep` | Constructs nested deeper than the nesting limit (default 256). Bodies, lists, argument lists, parentheses, unary operands and binary operands each open a level. |
 
 ## Evaluator (`scorium::eval`)
 
