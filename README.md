@@ -193,6 +193,11 @@ variables, arithmetic, includes, and `script { }` all work without a host,
 but host-registered functions and schema validation require an embedding
 application. See the [embedding example](./examples/embedding/).
 
+With `--json`, stdout is always exactly one JSON value. When parsing or
+evaluation fails, `parse --json` and `eval --json` print the same object
+`check --json` prints for that failure (`ok: false` plus `diagnostics`)
+and exit with `1`. Script `print` output goes to stderr in every mode.
+
 ## Embed it
 
 Scorium is a Rust workspace of focused crates:

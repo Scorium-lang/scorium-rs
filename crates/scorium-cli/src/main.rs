@@ -179,51 +179,67 @@ fn print_check_json(path: &Path, ok: bool, entries: Option<usize>, diagnostics: 
     println!("{}", serde_json::to_string_pretty(&result).expect("check results are always representable as JSON"));
 }
 
+/// Reads `path`. On failure reports it, as the `check --json` object when
+/// `json` is set, and returns the exit code.
+fn load_for(path: &Path, json: bool) -> Result<Source, ExitCode> {
+    if !json {
+        return load(path);
+    }
+    Source::from_path(path).map_err(|err| {
+        let diagnostic = cli_diagnostic("scorium::cli::io", err.to_string(), &path.display().to_string());
+        print_check_json(path, false, None, vec![diagnostic]);
+        ExitCode::FAILURE
+    })
+}
+
+/// Reports a parse failure, as the `check --json` object when `json` is
+/// set (tooling contract: `--json` output is one JSON value even on
+/// failure).
+fn report_parse_failure(path: &Path, json: bool, err: scorium_core::SyntaxError, source: &Source) -> ExitCode {
+    if json {
+        let code = err.code().map(|code| code.to_string()).unwrap_or_else(|| "scorium::parse::unknown".into());
+        let diagnostic = check_diagnostic(code, err.to_string(), source.name(), source.text(), err.span(), "error");
+        print_check_json(path, false, None, vec![diagnostic]);
+    } else {
+        print_parse_error(err, source);
+    }
+    ExitCode::FAILURE
+}
+
+/// Reports a failure to start the runtime, as JSON when `json` is set.
+fn report_runtime_failure(path: &Path, json: bool, err: impl std::fmt::Display, source: &Source) -> ExitCode {
+    if json {
+        print_check_json(path, false, None, vec![cli_diagnostic("scorium::cli::runtime", err.to_string(), source.name())]);
+    } else {
+        eprintln!("error: failed to start evaluation runtime: {err}");
+    }
+    ExitCode::FAILURE
+}
+
+/// Reports an evaluation failure, as JSON when `json` is set.
+fn report_eval_failure(path: &Path, json: bool, err: scorium_lua::EvalError) -> ExitCode {
+    if json {
+        let code = err.kind.code().map(|code| code.to_string()).unwrap_or_else(|| "scorium::eval::unknown".into());
+        let diagnostic = check_diagnostic(code, err.kind.to_string(), err.src.name(), err.src.text(), err.kind.span(), "error");
+        print_check_json(path, false, None, vec![diagnostic]);
+    } else {
+        eprintln!("{:?}", err.report());
+    }
+    ExitCode::FAILURE
+}
+
 fn run_check(path: &Path, json: bool) -> ExitCode {
-    let source = match Source::from_path(path) {
+    let source = match load_for(path, json) {
         Ok(source) => source,
-        Err(err) => {
-            if json {
-                print_check_json(
-                    path,
-                    false,
-                    None,
-                    vec![cli_diagnostic("scorium::cli::io", err.to_string(), &path.display().to_string())],
-                );
-            } else {
-                eprintln!("error: cannot read {}: {err}", path.display());
-            }
-            return ExitCode::FAILURE;
-        }
+        Err(code) => return code,
     };
     let doc = match parse(&source) {
         Ok(doc) => doc,
-        Err(err) => {
-            if json {
-                let code = err.code().map(|code| code.to_string()).unwrap_or_else(|| "scorium::parse::unknown".into());
-                let diagnostic = check_diagnostic(code, err.to_string(), source.name(), source.text(), err.span(), "error");
-                print_check_json(path, false, None, vec![diagnostic]);
-            } else {
-                print_parse_error(err, &source);
-            }
-            return ExitCode::FAILURE;
-        }
+        Err(err) => return report_parse_failure(path, json, err, &source),
     };
     let runtime = match Runtime::new() {
         Ok(rt) => rt,
-        Err(err) => {
-            if json {
-                print_check_json(
-                    path,
-                    false,
-                    None,
-                    vec![cli_diagnostic("scorium::cli::runtime", err.to_string(), source.name())],
-                );
-            } else {
-                eprintln!("error: failed to start evaluation runtime: {err}");
-            }
-            return ExitCode::FAILURE;
-        }
+        Err(err) => return report_runtime_failure(path, json, err, &source),
     };
     let result = runtime.evaluate(&doc, &source, base_dir(path));
     print_script_log(&runtime, result.as_ref().ok());
@@ -257,22 +273,12 @@ fn run_check(path: &Path, json: bool) -> ExitCode {
             );
             ExitCode::SUCCESS
         }
-        Err(err) => {
-            if json {
-                let code = err.kind.code().map(|code| code.to_string()).unwrap_or_else(|| "scorium::eval::unknown".into());
-                let diagnostic =
-                    check_diagnostic(code, err.kind.to_string(), err.src.name(), err.src.text(), err.kind.span(), "error");
-                print_check_json(path, false, None, vec![diagnostic]);
-            } else {
-                eprintln!("{:?}", err.report());
-            }
-            ExitCode::FAILURE
-        }
+        Err(err) => report_eval_failure(path, json, err),
     }
 }
 
 fn run_parse(path: &Path, json: bool) -> ExitCode {
-    let source = match load(path) {
+    let source = match load_for(path, json) {
         Ok(s) => s,
         Err(code) => return code,
     };
@@ -288,10 +294,7 @@ fn run_parse(path: &Path, json: bool) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Err(err) => {
-            print_parse_error(err, &source);
-            ExitCode::FAILURE
-        }
+        Err(err) => report_parse_failure(path, json, err, &source),
     }
 }
 
@@ -331,23 +334,17 @@ fn run_fmt(path: &Path, check: bool) -> ExitCode {
 }
 
 fn run_eval(path: &Path, json: bool) -> ExitCode {
-    let source = match load(path) {
+    let source = match load_for(path, json) {
         Ok(s) => s,
         Err(code) => return code,
     };
     let doc = match parse(&source) {
         Ok(doc) => doc,
-        Err(err) => {
-            print_parse_error(err, &source);
-            return ExitCode::FAILURE;
-        }
+        Err(err) => return report_parse_failure(path, json, err, &source),
     };
     let runtime = match Runtime::new() {
         Ok(rt) => rt,
-        Err(err) => {
-            eprintln!("error: failed to start evaluation runtime: {err}");
-            return ExitCode::FAILURE;
-        }
+        Err(err) => return report_runtime_failure(path, json, err, &source),
     };
     let result = runtime.evaluate(&doc, &source, base_dir(path));
     print_script_log(&runtime, result.as_ref().ok());
@@ -375,10 +372,7 @@ fn run_eval(path: &Path, json: bool) -> ExitCode {
             }
             ExitCode::SUCCESS
         }
-        Err(err) => {
-            eprintln!("{:?}", err.report());
-            ExitCode::FAILURE
-        }
+        Err(err) => report_eval_failure(path, json, err),
     }
 }
 

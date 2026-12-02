@@ -55,3 +55,25 @@ fn script_print_does_not_corrupt_check_json() {
     assert_eq!(String::from_utf8_lossy(&output.stderr), "INJECTED\n");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn json_modes_print_one_json_value_on_failure() {
+    let dir = temp_dir("json-failure");
+    std::fs::write(dir.join("bad-parse.scor"), "x = [\n").unwrap();
+    std::fs::write(dir.join("bad-eval.scor"), "x = 1 / 0\n").unwrap();
+    for (args, code) in [
+        (["parse", "--json", "bad-parse.scor"], "scorium::parse::unexpected_eof"),
+        (["eval", "--json", "bad-parse.scor"], "scorium::parse::unexpected_eof"),
+        (["eval", "--json", "bad-eval.scor"], "scorium::eval::division_by_zero"),
+        (["eval", "--json", "missing.scor"], "scorium::cli::io"),
+    ] {
+        let output = scorium(&dir, &args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        let result: serde_json::Value =
+            serde_json::from_slice(&output.stdout).unwrap_or_else(|e| panic!("{args:?}: stdout is not one JSON value: {e}"));
+        assert_eq!(result["ok"], false, "{args:?}");
+        assert_eq!(result["diagnostics"][0]["code"], code, "{args:?}");
+        assert!(result["language_version"].is_string());
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}

@@ -41,6 +41,9 @@ versions.
 
 ### Fixed
 
+- `scorium parse --json` and `scorium eval --json` print one JSON value on
+  failure too: the `check --json` object with `ok: false` and the
+  diagnostics, instead of human-readable text.
 - Deeply nested input (`((((...))))` thousands deep, long unary chains,
   deeply nested nodes) raises the new `scorium::parse::nesting_too_deep`
   instead of overflowing the stack and aborting the process. The limit
