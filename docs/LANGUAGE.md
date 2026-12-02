@@ -110,8 +110,8 @@ Leaves hold typed values. Scorium understands these built-in types:
 
 | Type | Example | Notes |
 | --- | --- | --- |
-| Integer | `8080` | |
-| Float | `1.5` | Always printed with a decimal point. |
+| Integer | `8080` | 64-bit. A literal above `9223372036854775807` is an error. |
+| Float | `1.5`, `.5` | Always printed with a decimal point. `5.` and `1e5` are bare strings. |
 | Boolean | `true`, `false` | |
 | Nil | `nil` | The empty value. |
 | Bare string | `localhost` | A single unquoted token. |
@@ -477,8 +477,10 @@ Block comments use the Lua form:
 ```
 
 `#` is also used for color literals (`#8EDDFF`), but only where a value is
-expected -- `color = #8EDDFF` is a color, while a `#` at the start of a
-token on its own is a comment. Quoted strings protect comment markers.
+expected (after `=`, inside a list, as an argument or operand) --
+`color = #8EDDFF` is a color, while a `#` at the start of a line or after a
+complete value is a comment, even when hex digits follow: `x = 1 #ffffff`
+is `x = 1` with a comment. Quoted strings protect comment markers.
 
 ### Comment preservation by the formatter
 

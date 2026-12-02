@@ -40,6 +40,17 @@ pub enum SyntaxError {
         span: Span,
     },
 
+    #[error("integer literal `{text}` is outside the Int range")]
+    #[diagnostic(
+        code(scorium::lex::integer_out_of_range),
+        help("the largest Int is 9223372036854775807; the smallest is written `-9223372036854775807 - 1`")
+    )]
+    IntegerOutOfRange {
+        text: String,
+        #[label("too large for a 64-bit integer")]
+        span: Span,
+    },
+
     #[error("expected {expected}, found {found}")]
     #[diagnostic(code(scorium::parse::unexpected_token))]
     UnexpectedToken {
@@ -90,6 +101,7 @@ impl SyntaxError {
             | Self::UnterminatedString { span }
             | Self::UnterminatedComment { span }
             | Self::SqueezedOperator { span, .. }
+            | Self::IntegerOutOfRange { span, .. }
             | Self::UnexpectedToken { span, .. }
             | Self::AtInExpression { span, .. }
             | Self::DollarInExpression { span, .. }

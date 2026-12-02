@@ -42,10 +42,11 @@ A diagnostic includes:
 
 | Code | Meaning |
 | --- | --- |
-| `scorium::lex::unexpected_char` | A character that cannot start any token. |
+| `scorium::lex::unexpected_char` | A character that cannot start any token, including `'` outside a `script { }` body (strings use `"`). |
 | `scorium::lex::unterminated_string` | A `"..."` literal with no closing quote. Suggests adding `"`. |
 | `scorium::lex::unterminated_comment` | A `--[[ ]]` block comment with no closing `]]`. |
-| `scorium::lex::squeezed_operator` | An operator glued to an operand (`base*2`). Suggests the spaced form. |
+| `scorium::lex::squeezed_operator` | An operator glued to an operand (`base*2`, `a==b`). Suggests the spaced form. |
+| `scorium::lex::integer_out_of_range` | An integer literal above `9223372036854775807`. `-9223372036854775808` is one too (the minus is an operator); write `-9223372036854775807 - 1`. |
 
 ## Parser (`scorium::parse`)
 

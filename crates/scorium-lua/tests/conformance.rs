@@ -1,10 +1,12 @@
+use std::cell::RefCell;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use miette::Diagnostic;
 use scorium_core::entry::Entry;
-use scorium_core::{DurationUnit, Source, Value};
+use scorium_core::{ColorValue, DurationUnit, DurationValue, Source, Value};
 use scorium_lua::{Runtime, RuntimeOptions};
 use scorium_schema::{DuplicateKeyPolicy, NodeSchema, NodeSchemaBuilder, Schema, SchemaBuilder, SchemaErrorKind, ValueType};
 use serde_json::Value as Json;
@@ -62,6 +64,42 @@ fn stable_v0_2_1_conformance_corpus() {
     );
 }
 
+/// The draft corpus for the next language version, run only when
+/// `SCORIUM_NEXT_FIXTURES` points at a `conformance/next` directory. It
+/// lists every failing fixture instead of stopping at the first.
+#[test]
+fn next_conformance_corpus() {
+    let Some(root) = std::env::var_os("SCORIUM_NEXT_FIXTURES").map(PathBuf::from) else { return };
+    let mut fixture_paths = Vec::new();
+    for category in ["values", "evaluation", "diagnostics", "formatter", "sandbox", "schema", "script"] {
+        let Ok(entries) = fs::read_dir(root.join(category)) else { continue };
+        let mut paths = entries
+            .map(|entry| entry.expect("read fixture path").path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+            .collect::<Vec<_>>();
+        paths.sort();
+        fixture_paths.extend(paths);
+    }
+    let mut failures = Vec::new();
+    for path in &fixture_paths {
+        if std::env::var("TMP_SKIP").is_ok_and(|skip| skip.split(',').any(|s| path.to_string_lossy().contains(s))) {
+            failures.push(format!("SKIPPED {}", path.display()));
+            continue;
+        }
+        if let Err(error) = run_fixture(path) {
+            let first_line = error.lines().next().unwrap_or_default().to_string();
+            failures.push(format!("{}: {first_line}", path.strip_prefix(&root).unwrap_or(path).display()));
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "next conformance: {}/{} passed, failing:\n{}",
+        fixture_paths.len() - failures.len(),
+        fixture_paths.len(),
+        failures.join("\n")
+    );
+}
+
 fn fixture_root() -> PathBuf {
     std::env::var_os("SCORIUM_SPEC_FIXTURES")
         .map(PathBuf::from)
@@ -85,7 +123,33 @@ fn run_fixture(path: &Path) -> Result<(), String> {
         return run_schema_fixture(&fixture).map_err(|error| format!("{name}: {error}"));
     }
 
-    let actual = evaluate_fixture(&fixture)?;
+    if fixture.get("calls").is_some() {
+        return Err(format!("{name}: exported-callback calls are not supported"));
+    }
+
+    let (actual, log, captured) = evaluate_fixture(&fixture)?;
+    if let Some(expected) = fixture.get("expect_log") {
+        let expected = expected.as_array().ok_or("expect_log must be an array")?;
+        let expected = expected.iter().map(|line| line.as_str().unwrap_or_default().to_string()).collect::<Vec<_>>();
+        if log != expected {
+            return Err(format!("{name}: expected log {expected:?}, got {log:?}"));
+        }
+    }
+    if let Some(expected) = fixture.get("expect_captured") {
+        let expected = expected.as_array().ok_or("expect_captured must be an array")?;
+        if captured.len() != expected.len() {
+            return Err(format!("{name}: expected {} capture calls, got {}", expected.len(), captured.len()));
+        }
+        for (index, (actual, expected)) in captured.iter().zip(expected).enumerate() {
+            let expected = expected.as_array().ok_or("captured call must be an array")?;
+            if actual.len() != expected.len() {
+                return Err(format!("{name}: capture call {index}: expected {} arguments, got {actual:?}", expected.len()));
+            }
+            for (value, expected) in actual.iter().zip(expected) {
+                compare_value(value, expected, &format!("capture[{index}]")).map_err(|error| format!("{name}: {error}"))?;
+            }
+        }
+    }
     if let Some(expected_error) = fixture.get("expect_error") {
         let expected_code = string_field(expected_error, "code")?;
         return match actual {
@@ -123,9 +187,28 @@ fn run_formatter_fixture(fixture: &Json) -> Result<(), String> {
     Ok(())
 }
 
-fn evaluate_fixture(fixture: &Json) -> Result<Result<Vec<Entry>, String>, String> {
-    let options = runtime_options(fixture.get("options"))?;
-    let runtime = Runtime::with_options(options).map_err(|error| format!("initialize runtime: {error}"))?;
+type Captured = Rc<RefCell<Vec<Vec<Value>>>>;
+type Evaluated = (Result<Vec<Entry>, String>, Vec<String>, Vec<Vec<Value>>);
+
+fn evaluate_fixture(fixture: &Json) -> Result<Evaluated, String> {
+    let (options, host) = runtime_options(fixture.get("options"))?;
+    let mut runtime = Runtime::with_options(options).map_err(|error| format!("initialize runtime: {error}"))?;
+    let captured: Captured = Rc::default();
+    for (name, value) in host.values {
+        runtime.register_value(name, value);
+    }
+    for name in host.functions {
+        match name.as_str() {
+            "capture" => {
+                let captured = captured.clone();
+                runtime.register_function("capture", move |args| {
+                    captured.borrow_mut().push(args.to_vec());
+                    Ok(Value::Nil)
+                });
+            }
+            other => return Err(format!("host function {other} cannot be expressed in this port")),
+        }
+    }
 
     let temp;
     let (source, base_dir) = if let Some(source) = fixture.get("source") {
@@ -157,19 +240,39 @@ fn evaluate_fixture(fixture: &Json) -> Result<Result<Vec<Entry>, String>, String
 
     let document = match scorium_core::parse(&source) {
         Ok(document) => document,
-        Err(error) => return Ok(Err(diagnostic_code(&error))),
+        Err(error) => return Ok((Err(diagnostic_code(&error)), Vec::new(), Vec::new())),
     };
-    match runtime.evaluate(&document, &source, &base_dir) {
-        Ok(output) => Ok(Ok(output.entries)),
-        Err(error) => Ok(Err(diagnostic_code(&error.kind))),
-    }
+    let result = match runtime.evaluate(&document, &source, &base_dir) {
+        Ok(output) => (Ok(output.entries), output.log),
+        Err(error) => (Err(diagnostic_code(&error.kind)), runtime.take_log()),
+    };
+    let captured = captured.take();
+    Ok((result.0, result.1, captured))
 }
 
-fn runtime_options(value: Option<&Json>) -> Result<RuntimeOptions, String> {
+#[derive(Default)]
+struct HostSetup {
+    values: Vec<(String, Value)>,
+    functions: Vec<String>,
+}
+
+fn runtime_options(value: Option<&Json>) -> Result<(RuntimeOptions, HostSetup), String> {
     let mut options = RuntimeOptions::default();
-    let Some(value) = value else { return Ok(options) };
+    let mut host = HostSetup::default();
+    let Some(value) = value else { return Ok((options, host)) };
     let object = value.as_object().ok_or("options must be an object")?;
     for (key, value) in object {
+        if key == "host_values" {
+            for (name, value) in value.as_object().ok_or("host_values must be an object")? {
+                host.values.push((name.clone(), tagged_value(value)?));
+            }
+            continue;
+        }
+        if key == "host_functions" {
+            let names = value.as_array().ok_or("host_functions must be an array")?;
+            host.functions = names.iter().map(|name| name.as_str().unwrap_or_default().to_string()).collect();
+            continue;
+        }
         if key == "includes_enabled" {
             options.include_policy.enabled = value.as_bool().ok_or("includes_enabled must be a boolean")?;
             continue;
@@ -191,7 +294,25 @@ fn runtime_options(value: Option<&Json>) -> Result<RuntimeOptions, String> {
             _ => return Err(format!("unknown runtime option {key}")),
         }
     }
-    Ok(options)
+    Ok((options, host))
+}
+
+fn tagged_value(value: &Json) -> Result<Value, String> {
+    let text = || string_field(value, "value");
+    Ok(match string_field(value, "type")? {
+        "int" => Value::Int(text()?.parse().map_err(|error| format!("{error}"))?),
+        "float" => Value::Float(parse_float(text()?)?),
+        "bool" => Value::Bool(value.get("value").and_then(Json::as_bool).ok_or("bool value must be a boolean")?),
+        "nil" => Value::Nil,
+        "string" => Value::Str(text()?.into()),
+        "color" => Value::Color(ColorValue::parse_hex(text()?.trim_start_matches('#')).ok_or("bad color")?),
+        "duration" => {
+            let (amount, unit) = parse_duration(text()?)?;
+            Value::Duration(DurationValue::new(amount, unit))
+        }
+        "list" => Value::List(array_field(value, "value")?.iter().map(tagged_value).collect::<Result<Vec<_>, _>>()?),
+        other => return Err(format!("unknown value tag {other}")),
+    })
 }
 
 fn skip_for_capabilities(fixture: &Json, capabilities: &[&str]) -> bool {

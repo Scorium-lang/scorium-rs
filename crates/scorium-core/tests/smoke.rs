@@ -321,3 +321,64 @@ fn node_header() {
     assert_eq!(node.name, "output");
     assert!(node.header.is_some());
 }
+
+fn leaf_value(src: &str) -> ExprKind {
+    let doc = parse_ok(src);
+    let ItemKind::Leaf(leaf) = &doc.items[0].kind else { panic!("expected a leaf in {src:?}") };
+    leaf.value.kind.clone()
+}
+
+#[test]
+fn single_quote_outside_a_script_is_an_unexpected_char() {
+    let err = parse_err("x = 'hello'");
+    assert_eq!(err.code().unwrap().to_string(), "scorium::lex::unexpected_char");
+    // Inside a script body Lua's single-quoted strings are still fine.
+    parse_ok("script {\n    local s = '}'\n}");
+}
+
+#[test]
+fn squeezed_equality_is_an_error() {
+    for src in ["x = 1==2", "x = a==b"] {
+        let err = parse_err(src);
+        assert_eq!(err.code().unwrap().to_string(), "scorium::lex::squeezed_operator", "{src}");
+    }
+    assert!(matches!(leaf_value("x = 1 == 2"), ExprKind::Binary(..)));
+    // A single `=` is never squeezed.
+    parse_ok("port=8080");
+}
+
+#[test]
+fn integer_literals_outside_i64_are_lex_errors() {
+    for src in ["x = 9223372036854775808", "x = [1, 99999999999999999999]", "x = -9223372036854775808"] {
+        let err = parse_err(src);
+        assert_eq!(err.code().unwrap().to_string(), "scorium::lex::integer_out_of_range", "{src}");
+    }
+    assert!(matches!(leaf_value("x = 9223372036854775807"), ExprKind::Int(i64::MAX)));
+    // A duration amount is a float and is not range-checked.
+    assert!(matches!(leaf_value("x = 10000000000000000000ms"), ExprKind::Duration(..)));
+}
+
+#[test]
+fn number_words_follow_the_spec_classification() {
+    assert!(matches!(leaf_value("x = .5"), ExprKind::Float(f) if f == 0.5));
+    assert!(matches!(leaf_value("x = .5s"), ExprKind::Duration(f, ref u) if f == 0.5 && u == "s"));
+    for word in ["5.", "5.s", "1.2.3s", "1e5", "1.5e3", "1h"] {
+        // A bare word; dotted ones split into a member access that falls
+        // back to the literal string at evaluation time.
+        let value = leaf_value(&format!("x = {word}"));
+        assert!(matches!(value, ExprKind::Ident(_) | ExprKind::Member(..)), "{word}: {value:?}");
+    }
+}
+
+#[test]
+fn hash_after_a_complete_value_is_a_comment() {
+    let doc = parse_ok("x = 1 #ffffff\n#abcdef\ny = [#000000, #ffffffff]");
+    assert_eq!(doc.items.len(), 2);
+    let ItemKind::Leaf(leaf) = &doc.items[0].kind else { panic!() };
+    assert!(matches!(leaf.value.kind, ExprKind::Int(1)));
+    assert_eq!(doc.items[0].trivia.trailing.as_ref().unwrap().text, "ffffff");
+    assert_eq!(doc.items[1].trivia.leading[0].text, "abcdef");
+    let ItemKind::Leaf(leaf) = &doc.items[1].kind else { panic!() };
+    let ExprKind::List(items) = &leaf.value.kind else { panic!() };
+    assert!(items.iter().all(|item| matches!(item.kind, ExprKind::Color(_))));
+}

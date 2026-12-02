@@ -41,6 +41,16 @@ versions.
 
 ### Fixed
 
+- Lexing follows the spec's word rules (section 1). `.5` is a float and
+  `.5s` a duration; `5.`, `5.s` and `1.2.3s` are bare strings instead of
+  numbers. `1==2` and `a==b` are `scorium::lex::squeezed_operator`. A `'`
+  outside a `script { }` body is `scorium::lex::unexpected_char`. A `#`
+  after a complete value is a comment even before hex digits
+  (`x = 1 #ffffff`).
+- An integer literal above the `i64` range raises the new
+  `scorium::lex::integer_out_of_range` instead of silently becoming a bare
+  string, including in lists and headers. `-9223372036854775808` is out of
+  range too, since the minus is an operator.
 - Script `print` no longer writes to the host's stdout, where it corrupted
   `check --json` output and the `scorium-lsp` message stream. Each call is
   one message in the new `EvalOutput::log` (`LoadedScorium::log`), capped

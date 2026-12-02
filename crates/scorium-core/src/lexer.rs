@@ -23,6 +23,9 @@ struct Lexer<'a> {
     src: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    /// The last non-comment token, used to decide whether a `#` is a
+    /// color literal (a value is expected) or a comment.
+    last: Option<Token>,
 }
 
 fn is_hard_delim(c: char) -> bool {
@@ -37,7 +40,7 @@ fn continues_word(c: char) -> bool {
 
 impl<'a> Lexer<'a> {
     fn new(src: &'a str) -> Self {
-        Self { src, bytes: src.as_bytes(), pos: 0 }
+        Self { src, bytes: src.as_bytes(), pos: 0, last: None }
     }
 
     fn run(mut self) -> Result<Vec<Token>, SyntaxError> {
@@ -47,6 +50,9 @@ impl<'a> Lexer<'a> {
             let is_eof = tok.kind == TokenKind::Eof;
             let starts_script_body = matches!(tok.kind, TokenKind::LBrace)
                 && tokens.iter().rev().find(|t: &&Token| !t.kind.is_comment()).is_some_and(|t| t.kind == TokenKind::Script);
+            if !tok.kind.is_comment() {
+                self.last = Some(tok.clone());
+            }
             tokens.push(tok);
             if starts_script_body {
                 tokens.push(self.scan_script_body()?);
@@ -219,14 +225,20 @@ impl<'a> Lexer<'a> {
             return Ok(Token::new(kind, Span::new(start, self.pos as u32)));
         }
 
-        if c == '"' || c == '\'' {
+        if c == '"' {
             return self.scan_quoted_string(start, c);
+        }
+        if c == '\'' {
+            // Scorium strings use `"`. Inside a `script { }` body Lua's `'`
+            // strings are skipped by `scan_script_body`, never seen here.
+            return Err(SyntaxError::UnexpectedChar { ch: c, span: Span::new(start, start + 1) });
         }
         if c == '#' {
             return self.scan_hash(start);
         }
         if c == '=' {
             return Ok(if self.peek(1) == Some('=') {
+                self.check_squeezed_eq_eq()?;
                 self.pos += 2;
                 Token::new(TokenKind::EqEq, Span::new(start, self.pos as u32))
             } else {
@@ -239,6 +251,59 @@ impl<'a> Lexer<'a> {
         }
 
         self.scan_word_or_operator(start)
+    }
+
+    /// `==` directly between two word characters (`1==2`, `a==b`) is
+    /// squeezed. `=` is a delimiter, so the word scanner never sees it.
+    fn check_squeezed_eq_eq(&self) -> Result<(), SyntaxError> {
+        let before = self.src[..self.pos].chars().next_back();
+        let after = self.char_at(self.pos + 2);
+        if !(before.is_some_and(continues_word) && after.is_some_and(continues_word)) {
+            return Ok(());
+        }
+        let word_start = self.src[..self.pos].rfind(|c: char| !continues_word(c)).map_or(0, |i| i + 1);
+        let rest = &self.src[self.pos + 2..];
+        let word_end = self.pos + 2 + rest.find(|c: char| !continues_word(c)).unwrap_or(rest.len());
+        let (left, right) = (&self.src[word_start..self.pos], &self.src[self.pos + 2..word_end]);
+        Err(SyntaxError::SqueezedOperator {
+            original: format!("{left}=={right}"),
+            suggestion: format!("{left} == {right}"),
+            span: Span::new(self.pos as u32, self.pos as u32 + 2),
+        })
+    }
+
+    /// Is a value expected at this point, so a `#` starts a color literal
+    /// rather than a comment? True after `=`, `,`, `[`, `(`, an operator,
+    /// and the keywords that take an expression. After a complete value
+    /// (`x = 1 #ffffff`) or at the start of an item, `#` is a comment.
+    fn value_expected(&self) -> bool {
+        let Some(last) = &self.last else { return false };
+        match last.kind {
+            TokenKind::Eq
+            | TokenKind::Comma
+            | TokenKind::LBracket
+            | TokenKind::LParen
+            | TokenKind::Plus
+            | TokenKind::Minus
+            | TokenKind::Star
+            | TokenKind::Slash
+            | TokenKind::Percent
+            | TokenKind::EqEq
+            | TokenKind::NotEq
+            | TokenKind::Lt
+            | TokenKind::Gt
+            | TokenKind::LtEq
+            | TokenKind::GtEq
+            | TokenKind::And
+            | TokenKind::Or
+            | TokenKind::Not
+            | TokenKind::If
+            | TokenKind::Elseif
+            | TokenKind::While => true,
+            // `return` only takes its value from the same line.
+            TokenKind::Return => !self.src[last.span.end as usize..self.pos].contains('\n'),
+            _ => false,
+        }
     }
 
     /// Matches an operator starting at `pos` (absolute byte offset),
@@ -313,14 +378,11 @@ impl<'a> Lexer<'a> {
         }
 
         let text = &self.src[start_pos..self.pos];
-        Ok(Token::new(classify_word(text), Span::new(start, self.pos as u32)))
+        let span = Span::new(start, self.pos as u32);
+        Ok(Token::new(classify_word(text, span)?, span))
     }
 
-    /// `quote` is `"` or `'` -- Scorium proper only ever writes `"`, but a
-    /// `script { }` body may contain Lua's `'...'` strings, and accepting
-    /// both keeps this lexer's brace-counting (used to find the raw text
-    /// of a script block) accurate even though script bodies aren't
-    /// otherwise interpreted by this tokenizer.
+    /// A `"..."` string. (`quote` is always `"`; `'` is rejected before.)
     fn scan_quoted_string(&mut self, start: u32, quote: char) -> Result<Token, SyntaxError> {
         self.advance(); // opening quote
         let mut out = String::new();
@@ -361,8 +423,8 @@ impl<'a> Lexer<'a> {
     }
 
     /// `#` starts either a color literal (`#8EDDFF`) or a comment (`#
-    /// hello`), decided by whether a maximal run of hex digits right
-    /// after it is exactly 6 or 8 characters long.
+    /// hello`). It is a color only where a value is expected and a maximal
+    /// run of hex digits right after it is exactly 6 or 8 characters long.
     fn scan_hash(&mut self, start: u32) -> Result<Token, SyntaxError> {
         let hash_end = self.pos + 1;
         let mut run_end = hash_end;
@@ -370,7 +432,7 @@ impl<'a> Lexer<'a> {
             run_end += 1;
         }
         let hex_len = run_end - hash_end;
-        if hex_len == 6 || hex_len == 8 {
+        if (hex_len == 6 || hex_len == 8) && self.value_expected() {
             self.pos = run_end;
             let hex = self.src[hash_end..run_end].to_string();
             return Ok(Token::new(TokenKind::ColorLit(hex), Span::new(start, self.pos as u32)));
@@ -420,34 +482,42 @@ impl<'a> Lexer<'a> {
     }
 }
 
-fn classify_word(text: &str) -> TokenKind {
+/// Classifies a finished word (spec section 1, Words): keyword, `int`,
+/// `float` (including `.5`), a number directly followed by a unit, or a
+/// bare word. `5.`, `1e5` and `1.2.3s` are bare words.
+fn classify_word(text: &str, span: Span) -> Result<TokenKind, SyntaxError> {
     if let Some(kw) = keyword(text) {
-        return kw;
+        return Ok(kw);
     }
-    if let Ok(i) = text.parse::<i64>() {
-        return TokenKind::Int(i);
+    if is_int(text) {
+        return text
+            .parse::<i64>()
+            .map(TokenKind::Int)
+            .map_err(|_| SyntaxError::IntegerOutOfRange { text: text.to_string(), span });
     }
-    if is_plain_float(text) {
+    if is_float(text) {
         if let Ok(f) = text.parse::<f64>() {
-            return TokenKind::Float(f);
+            return Ok(TokenKind::Float(f));
         }
     }
     if let Some((num, unit)) = split_duration(text) {
         if let Ok(amount) = num.parse::<f64>() {
-            return TokenKind::DurationLit(amount, unit.to_string());
+            return Ok(TokenKind::DurationLit(amount, unit.to_string()));
         }
     }
-    TokenKind::BareWord(text.to_string())
+    Ok(TokenKind::BareWord(text.to_string()))
 }
 
-fn is_plain_float(text: &str) -> bool {
+fn is_int(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `digit+ '.' digit+` or `'.' digit+`.
+fn is_float(text: &str) -> bool {
     let Some((int_part, frac_part)) = text.split_once('.') else {
         return false;
     };
-    !int_part.is_empty()
-        && !frac_part.is_empty()
-        && int_part.chars().all(|c| c.is_ascii_digit())
-        && frac_part.chars().all(|c| c.is_ascii_digit())
+    (int_part.is_empty() || is_int(int_part)) && is_int(frac_part)
 }
 
 /// Splits a token like `600ms` / `1.5s` / `2m` into its numeric prefix and
@@ -456,7 +526,7 @@ fn is_plain_float(text: &str) -> bool {
 fn split_duration(text: &str) -> Option<(&str, &str)> {
     for unit in ["ms", "s", "m"] {
         if let Some(num) = text.strip_suffix(unit) {
-            if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit() || c == '.') {
+            if is_int(num) || is_float(num) {
                 return Some((num, unit));
             }
         }
