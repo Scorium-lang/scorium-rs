@@ -176,7 +176,8 @@ impl<'a> Parser<'a> {
                 return Ok(Document { items, trailing: leading });
             }
             let next_start = leading.first().map(|c| c.span.start).unwrap_or_else(|| self.peek().span.start);
-            let blank = self.has_blank_line(boundary, next_start);
+            // The output never starts with a blank line.
+            let blank = !items.is_empty() && self.has_blank_line(boundary, next_start);
             items.push(self.parse_item(leading, blank)?);
             boundary = items.last().unwrap().span.end;
             self.check_item_end(boundary)?;
@@ -203,14 +204,19 @@ impl<'a> Parser<'a> {
 
     /// Parses items until one of `stop` is the current token, returning
     /// the items and any comments trailing the last one (dangling
-    /// comments right before the closing keyword/brace).
+    /// comments right before the closing keyword/brace). Those are also
+    /// kept on the last item's [`Trivia::closing`] for the formatter.
     fn parse_block(&mut self, stop: &[TokenKind]) -> Result<(Vec<Item>, Vec<Comment>), SyntaxError> {
-        let mut items = Vec::new();
+        let mut items: Vec<Item> = Vec::new();
         let mut boundary = self.tokens[self.pos.min(self.last_index())].span.start;
         loop {
             self.attach_trailing(&mut items);
             let leading = self.collect_leading();
             if stop.iter().any(|k| self.check(k)) || matches!(self.peek().kind, TokenKind::Eof) {
+                if let (Some(last), Some(first)) = (items.last_mut(), leading.first()) {
+                    last.trivia.blank_line_before_closing = self.has_blank_line(boundary, first.span.start);
+                    last.trivia.closing = leading.clone();
+                }
                 return Ok((items, leading));
             }
             let next_start = leading.first().map(|c| c.span.start).unwrap_or_else(|| self.peek().span.start);
@@ -257,7 +263,7 @@ impl<'a> Parser<'a> {
         };
         let end = self.tokens[self.pos.saturating_sub(1).min(self.last_index())].span;
         let span = start.join(end);
-        Ok(Item { kind, span, trivia: Trivia { leading, trailing: None, blank_line_before } })
+        Ok(Item { kind, span, trivia: Trivia { leading, blank_line_before, ..Trivia::default() } })
     }
 
     // -- statements ---------------------------------------------------------

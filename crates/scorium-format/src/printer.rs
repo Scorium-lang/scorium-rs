@@ -51,6 +51,12 @@ impl Printer<'_> {
                 self.out.push_str(&render_comment(trailing));
             }
             self.out.push('\n');
+            if !item.trivia.closing.is_empty() {
+                if item.trivia.blank_line_before_closing {
+                    self.out.push('\n');
+                }
+                self.print_comments(&item.trivia.closing, depth);
+            }
         }
     }
 
@@ -219,7 +225,7 @@ impl Printer<'_> {
             ExprKind::Nil => self.out.push_str("nil"),
             ExprKind::Color(hex) => {
                 self.out.push('#');
-                self.out.push_str(hex);
+                self.out.push_str(&hex.to_ascii_uppercase());
             }
             ExprKind::Duration(n, unit) => {
                 self.out.push_str(&format_duration_amount(*n));
@@ -242,17 +248,25 @@ impl Printer<'_> {
                     UnOp::Neg => self.out.push('-'),
                     UnOp::Not => self.out.push_str("not "),
                 }
-                self.print_expr_prec(operand, PREC_UNARY);
+                // A unary or binary operand is parenthesized, so two unary
+                // operators never touch: `-(-1)`, `not (not x)`, and
+                // `- -y` prints as `-(-y)` (`--y` would be a comment).
+                self.print_expr_prec(operand, PREC_UNARY + 1);
             }
             ExprKind::Binary(op, l, r) => {
                 let op_prec = binop_precedence(*op);
-                self.print_expr_prec(l, op_prec);
+                // Comparisons are non-associative, so a comparison operand
+                // keeps its parentheses on the left too:
+                // `(1 == 1) == true`.
+                let left_prec = if op_prec == PREC_COMPARE { op_prec + 1 } else { op_prec };
+                self.print_expr_prec(l, left_prec);
                 self.out.push(' ');
                 self.out.push_str(binop_symbol(*op));
                 self.out.push(' ');
-                // All binary operators are left-associative. Requiring a
-                // strictly higher precedence on the right preserves an
-                // explicitly grouped right child such as `a - (b - c)`.
+                // The other binary operators are left-associative.
+                // Requiring a strictly higher precedence on the right
+                // preserves an explicitly grouped right child such as
+                // `a - (b - c)`.
                 self.print_expr_prec(r, op_prec + 1);
             }
             ExprKind::Call(callee, args) => {
@@ -329,25 +343,25 @@ fn escape_str(s: &str) -> String {
     out
 }
 
-/// Floats always print with a decimal point (`1.0`, not `1`) so
-/// re-lexing produces a `Float` again rather than an `Int` -- printing
-/// `1` for `1.0` would be a silent type change, not just a style choice.
+/// The shortest decimal digits that read back as the same double, in
+/// plain positional notation (Rust's `Display` for `f64` never uses an
+/// exponent): `0.0000001`, `2.5` for `2.50`, `0.5` for `.5`. Floats
+/// always keep a decimal point (`1.0`, not `1`) so re-lexing produces a
+/// `Float` again rather than an `Int`.
 fn format_float(n: f64) -> String {
-    if n.is_finite() && n.fract() == 0.0 {
-        format!("{n:.1}")
+    let digits = format_duration_amount(n);
+    if n.is_finite() && !digits.contains('.') {
+        format!("{digits}.0")
     } else {
-        n.to_string()
+        digits
     }
 }
 
-/// Durations don't have this problem: `600` and `600.0` both re-lex as
-/// the same `DurationLit`, so the shorter form is fine.
+/// A duration amount uses the same shortest digits but needs no decimal
+/// point (`600ms` and `600.0ms` are the same value). It is never clamped
+/// or rounded: `10000000000000000000ms` prints unchanged.
 fn format_duration_amount(n: f64) -> String {
-    if n.is_finite() && n.fract() == 0.0 {
-        format!("{}", n as i64)
-    } else {
-        n.to_string()
-    }
+    format!("{n}")
 }
 
 fn binop_symbol(op: BinOp) -> &'static str {

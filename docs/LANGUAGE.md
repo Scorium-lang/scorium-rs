@@ -494,8 +494,10 @@ is `x = 1` with a comment. Quoted strings protect comment markers.
 ### Comment preservation by the formatter
 
 The formatter preserves comments at the granularity the parser tracks:
-**leading** comments on their own line(s) above an item, and **one
-trailing** comment on the same line after an item. A comment written *inside*
+**leading** comments on their own line(s) above an item, **one
+trailing** comment on the same line after an item, and comments on their
+own lines after the last item of a block, before its `}`, `end`, `else` or
+`elseif`. A comment written *inside*
 an expression, list, or call's parentheses is not tracked by the AST and is
 dropped by the formatter. Line comments (`#` and `--`) are normalized to
 `#`; block comments (`--[[ ]]`) are kept as written.

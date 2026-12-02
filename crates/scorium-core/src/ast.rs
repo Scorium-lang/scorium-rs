@@ -2,8 +2,8 @@
 //! `scorium-lua` (evaluation) and `scorium-format` (pretty-printing).
 //!
 //! Comment preservation covers comments that lead an item (on their own
-//! line above it) or trail one (on the same line, after it) at
-//! statement/item granularity -- a comment between `=` and its value, or
+//! line above it), trail one (on the same line, after it), or follow the
+//! last item of a block, at statement/item granularity -- a comment between `=` and its value, or
 //! inside a list or call's parentheses, is not tracked and is dropped by
 //! the formatter. That limitation is documented in `docs/LANGUAGE.md`.
 
@@ -28,6 +28,12 @@ pub struct Trivia {
     /// already-canonical output sees the same single blank line and
     /// keeps it.
     pub blank_line_before: bool,
+    /// Comments on their own lines after this item when it is the last
+    /// item of a block, before the `}`, `end`, `else` or `elseif` that
+    /// closes or continues the block. The formatter keeps them there.
+    pub closing: Vec<Comment>,
+    /// Was there a blank line between this item and `closing`?
+    pub blank_line_before_closing: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -41,6 +41,15 @@ versions.
 
 ### Fixed
 
+- `scorium fmt` follows spec section 4: a unary operand that is itself an
+  operator expression keeps its parentheses (`-(-1)`, `not (not x)`, and
+  `- -y` prints as `-(-y)` instead of the comment `--y`); a comparison
+  operand of a comparison keeps its parentheses on both sides; floats and
+  duration amounts print the shortest round-trip digits without exponent
+  notation, and durations are no longer clamped to the `i64` range
+  (`10000000000000000000ms` used to print as `9223372036854775807ms`);
+  colors print in upper case; comments after the last item of a block
+  are kept; and the output never starts with a blank line.
 - Function parameters and `for` loop variables are no longer reassigned by
   a `name = value` item; it emits a leaf, as the spec requires. Only
   `local` bindings are reassigned.

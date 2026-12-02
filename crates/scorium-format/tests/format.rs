@@ -163,3 +163,50 @@ fn idempotency_across_examples() {
         assert_idempotent(src);
     }
 }
+
+#[test]
+fn unary_operands_keep_their_parentheses() {
+    assert_eq!(fmt("a = -(-1)"), "a = -(-1)\n");
+    assert_eq!(fmt("a = not (not true)"), "a = not (not true)\n");
+    assert_eq!(fmt("x = - -y"), "x = -(-y)\n");
+    assert_eq!(fmt("x = -(a + b)"), "x = -(a + b)\n");
+    assert_idempotent("x = - -y");
+}
+
+#[test]
+fn comparison_operands_keep_their_parentheses() {
+    assert_eq!(fmt("x = (1 == 1) == true"), "x = (1 == 1) == true\n");
+    assert_eq!(fmt("y = 1 == (1 == true)"), "y = 1 == (1 == true)\n");
+}
+
+#[test]
+fn numbers_print_shortest_plain_digits() {
+    assert_eq!(
+        fmt("x = 0.0000001\ny = 100000000000000000000000.0\nz = 2.50\nw = .5\nv = 3.0"),
+        "x = 0.0000001\ny = 100000000000000000000000.0\nz = 2.5\nw = 0.5\nv = 3.0\n"
+    );
+    assert_eq!(
+        fmt("a = 10000000000000000000ms\nb = 1.50s\nc = .5s\nd = 600ms"),
+        "a = 10000000000000000000ms\nb = 1.5s\nc = 0.5s\nd = 600ms\n"
+    );
+}
+
+#[test]
+fn colors_print_in_upper_case() {
+    assert_eq!(fmt("a = #abcdef\nb = #abcdef80"), "a = #ABCDEF\nb = #ABCDEF80\n");
+}
+
+#[test]
+fn comments_before_a_closing_brace_or_end_are_kept() {
+    assert_eq!(fmt("n {\n    x = 1\n    # closing note\n}\n"), "n {\n    x = 1\n    # closing note\n}\n");
+    assert_eq!(fmt("if true then\n    x = 1\n    -- last\nend\n"), "if true then\n    x = 1\n    # last\nend\n");
+    let src = "if a then\n    x = 1\n\n    # before else\nelse\n    y = 2\n    # before end\nend\n";
+    assert_eq!(fmt(src), src);
+    assert_idempotent(src);
+}
+
+#[test]
+fn leading_blank_lines_are_dropped() {
+    assert_eq!(fmt("\n\nx = 1"), "x = 1\n");
+    assert_eq!(fmt("# top\n\n\nx = 1"), "# top\nx = 1\n");
+}
