@@ -544,3 +544,47 @@ fn lua_memory_limit_prevents_unbounded_allocation() {
     let err = runtime.evaluate(&doc, &source, Path::new(".")).expect_err("expected Lua allocation to be bounded");
     assert!(matches!(err.kind, scorium_lua::EvalErrorKind::ScriptError { .. }), "{:?}", err.kind);
 }
+
+fn eval_err_with_options(src: &str, options: RuntimeOptions) -> scorium_lua::EvalErrorKind {
+    let runtime = Runtime::with_options(options).unwrap();
+    let source = Source::new("<test>", src);
+    let doc = scorium_core::parse(&source).unwrap();
+    runtime.evaluate(&doc, &source, Path::new(".")).expect_err("expected eval error").kind
+}
+
+#[test]
+fn instruction_budget_cannot_be_caught_by_pcall() {
+    let options = RuntimeOptions { max_script_instructions: 100_000, ..RuntimeOptions::default() };
+    let kind = eval_err_with_options(
+        "script {\n    local caught = 0\n    while true do\n        pcall(function() while true do end end)\n        caught = caught + 1\n        if caught > 1000 then error('budget was swallowed') end\n    end\n}",
+        options,
+    );
+    let message = kind.to_string();
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::ScriptError { .. }), "{kind:?}");
+    assert!(message.contains("instruction budget"), "{message}");
+}
+
+#[test]
+fn instruction_budget_cannot_be_caught_by_xpcall() {
+    let options = RuntimeOptions { max_script_instructions: 100_000, ..RuntimeOptions::default() };
+    let kind = eval_err_with_options(
+        "script {\n    local caught = 0\n    while true do\n        xpcall(function() while true do end end, function(e) return e end)\n        caught = caught + 1\n        if caught > 1000 then error('budget was swallowed') end\n    end\n}",
+        options,
+    );
+    assert!(kind.to_string().contains("instruction budget"), "{kind}");
+}
+
+#[test]
+fn pcall_still_catches_ordinary_errors() {
+    let _entries = eval("script {\n    local ok, err = pcall(error, 'boom')\n    assert(not ok and err == 'boom')\n    assert(select('#', pcall(function() return 1, 2 end)) == 3)\n}");
+}
+
+#[test]
+fn each_script_block_gets_a_fresh_budget() {
+    let runtime =
+        Runtime::with_options(RuntimeOptions { max_script_instructions: 100_000, ..RuntimeOptions::default() }).unwrap();
+    let spin = "script {\n    for i = 1, 20000 do end\n}\n";
+    let source = Source::new("<test>", spin.repeat(5));
+    let doc = scorium_core::parse(&source).unwrap();
+    runtime.evaluate(&doc, &source, Path::new(".")).unwrap();
+}

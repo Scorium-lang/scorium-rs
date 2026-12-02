@@ -8,7 +8,9 @@
 //! code, touches files, reads clocks or randomness, or reaches state
 //! outside the block's own `_ENV`).
 
-use mlua::{Lua, Table, Value as LuaValue};
+use mlua::{Function, Lua, MultiValue, Table, Value as LuaValue};
+
+use crate::budget::Budget;
 
 /// Base functions and values a script can see.
 const BASE_ALLOWLIST: &[&str] = &[
@@ -83,11 +85,15 @@ pub(crate) fn harden(lua: &Lua) -> mlua::Result<()> {
 
 /// Builds the allowlisted template every block's environment is copied
 /// from. Library tables here are copies, never the state's own tables.
-pub(crate) fn template(lua: &Lua) -> mlua::Result<Table> {
+pub(crate) fn template(lua: &Lua, budget: &Budget) -> mlua::Result<Table> {
     let globals = lua.globals();
     let env = lua.create_table()?;
     for name in BASE_ALLOWLIST {
         env.raw_set(*name, globals.raw_get::<LuaValue>(*name)?)?;
+    }
+    for name in ["pcall", "xpcall"] {
+        let protected_call: Function = globals.raw_get(name)?;
+        env.raw_set(name, budget_aware(lua, protected_call, budget.clone())?)?;
     }
     for (library, names) in [("string", STRING_ALLOWLIST), ("table", TABLE_ALLOWLIST), ("math", MATH_ALLOWLIST)] {
         let source: Table = globals.raw_get(library)?;
@@ -98,6 +104,18 @@ pub(crate) fn template(lua: &Lua) -> mlua::Result<Table> {
         env.raw_set(library, copy)?;
     }
     Ok(env)
+}
+
+/// Wraps `pcall`/`xpcall` so a spent instruction budget is raised again
+/// after the protected call returns. Without this a script could catch
+/// the budget error and keep running forever
+/// (`while true do pcall(function() while true do end end) end`).
+fn budget_aware(lua: &Lua, protected_call: Function, budget: Budget) -> mlua::Result<Function> {
+    lua.create_function(move |_, args: MultiValue| {
+        let results: MultiValue = protected_call.call(args)?;
+        budget.check()?;
+        Ok(results)
+    })
 }
 
 /// A fresh environment for one block. Library tables are copied again so

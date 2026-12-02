@@ -677,6 +677,9 @@ impl<'rt> Evaluator<'rt> {
         match self.runtime.registry().get_function(name).cloned() {
             Some(HostFunction::Native(f)) => f(args).map_err(|message| self.err(EvalErrorKind::TypeError { message, span })),
             Some(HostFunction::Lua(f)) => {
+                // Each call from an expression gets a fresh instruction
+                // budget, like a `script { }` block does.
+                self.runtime.reset_script_budget();
                 let lua_args: Vec<mlua::Value> = args
                     .iter()
                     .map(|v| value_bridge::to_lua(self.runtime.lua(), v))

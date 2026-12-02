@@ -15,6 +15,9 @@ versions.
   this, `dofile` and `loadfile` were reachable and could read any file the
   host process could read. `string.dump`, `math.random`, `math.randomseed`,
   and the Lua 5.3 compatibility math functions are gone too.
+- A script can no longer catch its own instruction-budget error with
+  `pcall` or `xpcall` and loop forever. Exhaustion is latched and re-raised
+  until the block ends.
 
 ## [0.1.4] - 2026-08-31
 

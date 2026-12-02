@@ -9,6 +9,7 @@
 //! (through [`Runtime::register_lua_function`]) Lua-implemented host
 //! functions, so a host never has to implement an operation twice.
 
+mod budget;
 mod error;
 mod eval;
 mod registry;

@@ -62,7 +62,10 @@ are added on top.
 | Lua-owned memory per runtime | 64 MiB | `RuntimeOptions::max_lua_memory_bytes` |
 
 The instruction limit is enforced by an instruction-counting hook that fires
-on every 1000th VM instruction; exceeding it raises a `script_error`. The
+on every 1000th VM instruction; exceeding it raises a `script_error`.
+Exhaustion is terminal: the script's `pcall` and `xpcall` are wrapped so
+they re-raise the budget error instead of letting the script swallow it and
+keep running. The
 loop limit is checked once per iteration and raises `loop_budget_exceeded`.
 The call-depth limit prevents recursive Scorium functions from overflowing
 the host's Rust stack.

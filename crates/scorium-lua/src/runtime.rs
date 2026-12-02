@@ -1,16 +1,15 @@
 //! The public entry point: a sandboxed [`Runtime`] that evaluates a
 //! parsed [`Document`] into a tree of [`Entry`] values.
 
-use std::cell::Cell;
 use std::fmt;
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use mlua::{Lua, LuaOptions, StdLib, Table};
 use scorium_core::entry::Entry;
 use scorium_core::{Document, Source, Value};
 
+use crate::budget::Budget;
 use crate::error::EvalError;
 use crate::eval::Evaluator;
 use crate::registry::Registry;
@@ -112,7 +111,7 @@ pub struct Runtime {
     lua: Lua,
     registry: Registry,
     options: RuntimeOptions,
-    script_budget: Rc<Cell<u64>>,
+    script_budget: Budget,
     script_template: Table,
 }
 
@@ -124,22 +123,16 @@ impl Runtime {
     pub fn with_options(options: RuntimeOptions) -> Result<Self, mlua::Error> {
         let lua = Lua::new_with(StdLib::MATH | StdLib::STRING | StdLib::TABLE, LuaOptions::default())?;
         lua.set_memory_limit(options.max_lua_memory_bytes)?;
-        let budget = Rc::new(Cell::new(options.max_script_instructions));
+        let budget = Budget::new(options.max_script_instructions);
         {
             let budget = budget.clone();
             lua.set_hook(mlua::HookTriggers::new().every_nth_instruction(1000), move |_lua, _debug| {
-                let remaining = budget.get();
-                if remaining <= 1000 {
-                    return Err(mlua::Error::RuntimeError(
-                        "script exceeded its instruction budget (sandbox execution limit)".into(),
-                    ));
-                }
-                budget.set(remaining - 1000);
+                budget.charge(1000)?;
                 Ok(mlua::VmState::Continue)
             });
         }
         sandbox::harden(&lua)?;
-        let script_template = sandbox::template(&lua)?;
+        let script_template = sandbox::template(&lua, &budget)?;
         Ok(Self { lua, registry: Registry::default(), options, script_budget: budget, script_template })
     }
 
@@ -189,7 +182,7 @@ impl Runtime {
     }
 
     pub(crate) fn reset_script_budget(&self) {
-        self.script_budget.set(self.options.max_script_instructions);
+        self.script_budget.reset();
     }
 
     /// Evaluates an already-parsed document. `base_dir` is where relative
@@ -197,6 +190,7 @@ impl Runtime {
     /// containing `source`, or the current directory for an in-memory
     /// source with no file of its own.
     pub fn evaluate(&self, doc: &Document, source: &Source, base_dir: &Path) -> Result<EvalOutput, EvalError> {
+        self.reset_script_budget();
         let evaluator = Evaluator::new(self, source.clone(), base_dir.to_path_buf());
         let (entries, warnings) = evaluator.run(doc)?;
         Ok(EvalOutput { entries, warnings })
