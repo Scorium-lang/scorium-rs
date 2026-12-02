@@ -360,7 +360,12 @@ impl<'rt> Evaluator<'rt> {
         let prev_dir = std::mem::replace(&mut self.base_dir, new_dir);
         self.ancestors.push(canonical);
 
-        let flow = self.exec_items(&doc.items);
+        // Each enclosing include overwrites the site, so it ends up as the
+        // outermost `include` statement, in the entry document.
+        let flow = self.exec_items(&doc.items).map_err(|mut error| {
+            error.include_site = Some(span);
+            error
+        });
 
         self.ancestors.pop();
         self.source = prev_source;
@@ -400,7 +405,12 @@ impl<'rt> Evaluator<'rt> {
         let prev_dir = std::mem::replace(&mut self.base_dir, new_dir);
         self.ancestors.push(canonical);
 
-        let flow = self.exec_items(&doc.items);
+        // Each enclosing include overwrites the site, so it ends up as the
+        // outermost `include` statement, in the entry document.
+        let flow = self.exec_items(&doc.items).map_err(|mut error| {
+            error.include_site = Some(span);
+            error
+        });
 
         self.ancestors.pop();
         self.source = prev_source;

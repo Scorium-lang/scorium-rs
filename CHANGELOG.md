@@ -41,6 +41,12 @@ versions.
 
 ### Fixed
 
+- `scorium-lsp` percent-decodes `file://` URIs, so includes resolve for
+  documents in folders with spaces or other escaped characters. A message
+  with a huge `Content-Length` is skipped instead of allocated. An error
+  inside an included file is reported on the `include` statement of the
+  open document, naming the file, instead of at the included file's line
+  and column. `EvalError` gains `include_site` for this.
 - `scorium parse --json` and `scorium eval --json` print one JSON value on
   failure too: the `check --json` object with `ok: false` and the
   diagnostics, instead of human-readable text.

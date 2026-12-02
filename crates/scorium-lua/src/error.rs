@@ -156,11 +156,16 @@ pub struct EvalError {
     /// the `std::error::Error::source()` chain -- this is source *text*
     /// for diagnostic rendering, not a wrapped error.
     pub src: Source,
+    /// When the error happened inside an included file: the span, in the
+    /// source the evaluation started with, of the `include` statement
+    /// that led to it. Editors report the error there, since `kind`'s
+    /// span indexes into `src`, not into the document being edited.
+    pub include_site: Option<Span>,
 }
 
 impl EvalError {
     pub fn new(kind: EvalErrorKind, src: Source) -> Self {
-        Self { kind, src }
+        Self { kind, src, include_site: None }
     }
 
     /// A ready-to-print `miette::Report` with the originating source

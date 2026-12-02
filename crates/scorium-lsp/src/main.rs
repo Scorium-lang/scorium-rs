@@ -74,6 +74,13 @@ fn serve(mut input: impl BufRead, mut output: impl Write) -> io::Result<()> {
     Ok(())
 }
 
+/// The largest message body read into memory. A client never needs more
+/// for a config file; a larger `Content-Length` is skipped, not allocated.
+const MAX_MESSAGE_BYTES: usize = 64 * 1024 * 1024;
+
+/// Reads one framed message. `Ok(None)` at end of input; a message whose
+/// body is too large is discarded and comes back as `Value::Null`, which
+/// the caller ignores.
 fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
     let mut length = None;
     loop {
@@ -89,6 +96,13 @@ fn read_message(input: &mut impl BufRead) -> io::Result<Option<Value>> {
         }
     }
     let length = length.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "missing Content-Length"))?;
+    if length > MAX_MESSAGE_BYTES {
+        let skipped = io::copy(&mut io::Read::take(&mut *input, length as u64), &mut io::sink())?;
+        if skipped < length as u64 {
+            return Ok(None);
+        }
+        return Ok(Some(Value::Null));
+    }
     let mut body = vec![0; length];
     input.read_exact(&mut body)?;
     serde_json::from_slice(&body).map(Some).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
@@ -151,30 +165,72 @@ fn diagnostics(uri: &str, text: &str) -> Vec<Value> {
     match runtime.evaluate(&document, &source, &base_dir) {
         Ok(_) => Vec::new(),
         Err(error) => {
-            // `error.src` may be an included file's source, not `source`
-            // above, when the failure happened inside an `include` --
-            // positions are computed against whichever text the span
-            // actually indexes into, but are still published under the
-            // edited document's own `uri` (there is no multi-document
-            // diagnostic fan-out here yet).
-            let error_text = error.src.text();
+            // An error inside an included file has a span into that file,
+            // not into this document; it is reported on the `include`
+            // statement that led to it instead.
+            let (error_range, message) = match error.include_site {
+                Some(site) => (range(text, site), format!("in included file {}: {}", error.src.name(), error.kind)),
+                None => (range(text, error.kind.span()), error.kind.to_string()),
+            };
             vec![json!({
-                "range": range(error_text, error.kind.span()),
+                "range": error_range,
                 "severity": 1,
                 "code": error.kind.code().map(|code| code.to_string()).unwrap_or_else(|| "scorium::eval::unknown".into()),
                 "source": "scorium",
-                "message": error.kind.to_string(),
+                "message": message,
             })]
         }
     }
 }
 
+/// The directory of a `file://` URI's path, percent-decoded (`%20` is a
+/// space). Anything else resolves against the current directory.
 fn uri_to_base_dir(uri: &str) -> std::path::PathBuf {
-    uri.strip_prefix("file://")
-        .map(std::path::Path::new)
-        .and_then(|path| path.parent())
-        .map(|parent| parent.to_path_buf())
+    uri_to_path(uri)
+        .as_deref()
+        .and_then(std::path::Path::parent)
+        .map(std::path::Path::to_path_buf)
         .unwrap_or_else(|| std::path::PathBuf::from("."))
+}
+
+fn uri_to_path(uri: &str) -> Option<std::path::PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    // `file://localhost/path` and `file:///path` name the same file.
+    let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    let bytes = percent_decode(rest)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        Some(std::path::PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+    }
+    #[cfg(not(unix))]
+    {
+        let text = String::from_utf8(bytes).ok()?;
+        // `file:///C:/dir` names `C:/dir`.
+        let text = match text.as_bytes() {
+            [b'/', drive, b':', ..] if drive.is_ascii_alphabetic() => text[1..].to_string(),
+            _ => text,
+        };
+        Some(std::path::PathBuf::from(text))
+    }
+}
+
+/// Decodes `%XX` escapes. `None` for a malformed escape.
+fn percent_decode(text: &str) -> Option<Vec<u8>> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+            out.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    Some(out)
 }
 
 fn format_edits(uri: &str, text: &str) -> Vec<Value> {
@@ -227,6 +283,49 @@ mod tests {
     fn diagnostics_are_empty_for_a_document_that_evaluates_cleanly() {
         let values = diagnostics("file:///settings.scor", "port = 8080\n");
         assert!(values.is_empty(), "{values:?}");
+    }
+
+    #[test]
+    fn file_uris_are_percent_decoded() {
+        assert_eq!(uri_to_base_dir("file:///home/me/My%20Configs/main.scor"), std::path::Path::new("/home/me/My Configs"));
+        assert_eq!(uri_to_base_dir("file://localhost/etc/app/a.scor"), std::path::Path::new("/etc/app"));
+        assert_eq!(uri_to_base_dir("untitled:Untitled-1"), std::path::Path::new("."));
+        assert_eq!(uri_to_base_dir("file:///bad%zz/a.scor"), std::path::Path::new("."));
+    }
+
+    #[test]
+    fn errors_in_included_files_point_at_the_include_statement() {
+        let dir = std::env::temp_dir().join(format!("scorium-lsp-include-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("with space")).unwrap();
+        std::fs::write(dir.join("with space").join("child.scor"), "\n\n\nx = 1 / 0\n").unwrap();
+        let uri = format!("file://{}/with%20space/main.scor", dir.display());
+        let values = diagnostics(&uri, "a = 1\ninclude \"child.scor\"\n");
+        assert_eq!(values[0]["code"], "scorium::eval::division_by_zero", "{values:?}");
+        assert_eq!(values[0]["range"]["start"], json!({ "line": 1, "character": 0 }));
+        assert!(values[0]["message"].as_str().unwrap().contains("child.scor"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn oversized_messages_are_skipped_without_allocating() {
+        let mut input = format!("Content-Length: {}\r\n\r\n{{}}", usize::MAX).into_bytes();
+        let ok = serde_json::to_vec(&json!({ "jsonrpc": "2.0", "id": 1, "method": "shutdown" })).unwrap();
+        write!(input, "Content-Length: {}\r\n\r\n", ok.len()).unwrap();
+        input.extend(ok);
+        // The huge length swallows the rest of the input instead of
+        // allocating usize::MAX bytes, and the server stops cleanly.
+        let mut output = Vec::new();
+        serve(Cursor::new(input), &mut output).unwrap();
+        assert!(output.is_empty());
+
+        let mut input = format!("Content-Length: {}\r\n\r\n", MAX_MESSAGE_BYTES + 1).into_bytes();
+        input.extend(std::iter::repeat_n(b' ', MAX_MESSAGE_BYTES + 1));
+        let ok = serde_json::to_vec(&json!({ "jsonrpc": "2.0", "id": 1, "method": "shutdown" })).unwrap();
+        write!(input, "Content-Length: {}\r\n\r\n", ok.len()).unwrap();
+        input.extend(ok);
+        let mut output = Vec::new();
+        serve(Cursor::new(input), &mut output).unwrap();
+        assert!(String::from_utf8(output).unwrap().contains("\"id\":1"));
     }
 
     #[test]
