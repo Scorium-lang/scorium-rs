@@ -729,3 +729,23 @@ fn filesystem_root_works_as_an_include_base() {
     let kind = include_err(Path::new("/"), "include \"scorium-no-such-file-anywhere.scor\"", false);
     assert!(matches!(kind, scorium_lua::EvalErrorKind::IncludeIo { .. }), "{kind:?}");
 }
+
+#[test]
+fn script_print_and_warn_go_to_warnings() {
+    let source =
+        Source::new("<test>", "script {\n    print('hello', 1, nil)\n    warn('careful ', 'now')\n    warn('@on')\n}\nx = 1");
+    let doc = scorium_core::parse(&source).unwrap();
+    let runtime = Runtime::new().unwrap();
+    let out = runtime.evaluate(&doc, &source, Path::new(".")).unwrap();
+    assert_eq!(out.warnings, vec!["script print: hello\t1\tnil".to_string(), "script warn: careful now".to_string()]);
+}
+
+#[test]
+fn script_output_is_capped() {
+    let source = Source::new("<test>", "script {\n    for i = 1, 100000 do print(string.rep('x', 100)) end\n}");
+    let doc = scorium_core::parse(&source).unwrap();
+    let runtime = Runtime::new().unwrap();
+    let out = runtime.evaluate(&doc, &source, Path::new(".")).unwrap();
+    assert!(out.warnings.len() <= 1001, "{}", out.warnings.len());
+    assert!(out.warnings.last().unwrap().contains("truncated"));
+}

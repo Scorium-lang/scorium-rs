@@ -11,6 +11,7 @@
 use mlua::{Function, Lua, MultiValue, Table, Value as LuaValue};
 
 use crate::budget::Budget;
+use crate::script_output::ScriptOutput;
 use crate::{lua_strlib, lua_tablelib};
 
 /// Base functions and values a script can see.
@@ -81,9 +82,15 @@ const MATH_ALLOWLIST: &[&str] = &[
 /// though the block's own `string` copy leaves it out, and `s:find(p)`
 /// calls the real `string.find`. The pattern functions and the looping
 /// `table` functions are replaced with versions that charge their work to
-/// the instruction budget (see `lua_strlib.rs` and `lua_tablelib.rs`).
-pub(crate) fn harden(lua: &Lua, budget: &Budget, memory_limit: usize) -> mlua::Result<()> {
+/// the instruction budget (see `lua_strlib.rs` and `lua_tablelib.rs`),
+/// and `print`/`warn` are routed to the evaluation's warnings.
+pub(crate) fn harden(lua: &Lua, budget: &Budget, memory_limit: usize, output: &ScriptOutput) -> mlua::Result<()> {
     let globals = lua.globals();
+    // `print` and `warn` would otherwise write to the host's stdout and
+    // stderr. They are replaced in the state's globals too, so host Lua
+    // functions get the same behaviour.
+    globals.raw_set("print", output.print_function(lua)?)?;
+    globals.raw_set("warn", output.warn_function(lua)?)?;
     let string: Table = globals.raw_get("string")?;
     string.raw_set("dump", LuaValue::Nil)?;
     lua_strlib::install(lua, &string, budget, memory_limit)?;

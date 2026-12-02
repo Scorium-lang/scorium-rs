@@ -31,6 +31,14 @@ versions.
   paths and symlink escapes beyond the levels the path climbs stay denied
   (spec section 6). A base directory of `/` works.
 
+### Fixed
+
+- Script `print` and `warn` no longer write to the host's stdout and stderr,
+  where they corrupted `check --json` output and the `scorium-lsp` message
+  stream. Their text is added to the evaluation's warnings
+  (`script print: ...`, `script warn: ...`), capped at 1000 lines or 64 KiB
+  per evaluation.
+
 ## [0.1.4] - 2026-08-31
 
 ### Added

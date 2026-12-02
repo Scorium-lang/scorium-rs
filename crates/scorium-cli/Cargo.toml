@@ -20,3 +20,6 @@ scorium-lua = { workspace = true }
 clap = { workspace = true }
 miette = { workspace = true }
 serde_json = { workspace = true }
+
+[dev-dependencies]
+serde_json = { workspace = true }

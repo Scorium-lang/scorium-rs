@@ -276,11 +276,9 @@ impl<'rt> Evaluator<'rt> {
                 .map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
         }
         self.runtime.reset_script_budget();
-        lua.load(&block.raw)
-            .set_name("script")
-            .set_environment(env)
-            .exec()
-            .map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))
+        let result = lua.load(&block.raw).set_name("script").set_environment(env).exec();
+        self.warnings.extend(self.runtime.take_script_output());
+        result.map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))
     }
 
     fn exec_include(&mut self, inc: &IncludeStmt, span: Span) -> Result<Flow, EvalError> {
@@ -660,7 +658,7 @@ impl<'rt> Evaluator<'rt> {
         })
     }
 
-    fn call_host(&self, name: &str, args: &[Value], span: Span) -> Result<Value, EvalError> {
+    fn call_host(&mut self, name: &str, args: &[Value], span: Span) -> Result<Value, EvalError> {
         match self.runtime.registry().get_function(name).cloned() {
             Some(HostFunction::Native(f)) => f(args).map_err(|message| self.err(EvalErrorKind::TypeError { message, span })),
             Some(HostFunction::Lua(f)) => {
@@ -672,9 +670,9 @@ impl<'rt> Evaluator<'rt> {
                     .map(|v| value_bridge::to_lua(self.runtime.lua(), v))
                     .collect::<mlua::Result<_>>()
                     .map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
-                let result: mlua::MultiValue = f
-                    .call(mlua::MultiValue::from_vec(lua_args))
-                    .map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
+                let result = f.call::<mlua::MultiValue>(mlua::MultiValue::from_vec(lua_args));
+                self.warnings.extend(self.runtime.take_script_output());
+                let result = result.map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
                 let first = result.into_iter().next().unwrap_or(mlua::Value::Nil);
                 Ok(value_bridge::from_lua(&first))
             }

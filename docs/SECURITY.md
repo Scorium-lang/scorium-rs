@@ -50,7 +50,8 @@ Everything else is unreachable, including `load`, `loadfile`, `dofile`,
 `collectgarbage`, and `getmetatable`. `string.dump` is also removed from
 the state's shared `string` table, which strings reach through their
 metatable (`("").dump`). The host-registered values and functions in scope
-are added on top.
+are added on top. `print` and `warn` never reach the host's stdout or stderr:
+their text becomes evaluation warnings.
 
 ### Resource limits
 

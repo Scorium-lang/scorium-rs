@@ -19,6 +19,7 @@ mod registry;
 mod runtime;
 mod sandbox;
 mod scope;
+mod script_output;
 mod value_bridge;
 
 pub use error::{EvalError, EvalErrorKind};

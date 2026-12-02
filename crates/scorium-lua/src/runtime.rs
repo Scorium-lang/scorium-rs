@@ -14,6 +14,7 @@ use crate::error::EvalError;
 use crate::eval::Evaluator;
 use crate::registry::Registry;
 use crate::sandbox;
+use crate::script_output::ScriptOutput;
 
 /// Whether, and how strictly, `include "..."` is allowed.
 #[derive(Debug, Clone)]
@@ -113,6 +114,7 @@ pub struct Runtime {
     options: RuntimeOptions,
     script_budget: Budget,
     script_template: Table,
+    script_output: ScriptOutput,
 }
 
 impl Runtime {
@@ -131,9 +133,10 @@ impl Runtime {
                 Ok(mlua::VmState::Continue)
             });
         }
-        sandbox::harden(&lua, &budget, options.max_lua_memory_bytes)?;
+        let script_output = ScriptOutput::default();
+        sandbox::harden(&lua, &budget, options.max_lua_memory_bytes, &script_output)?;
         let script_template = sandbox::template(&lua, &budget)?;
-        Ok(Self { lua, registry: Registry::default(), options, script_budget: budget, script_template })
+        Ok(Self { lua, registry: Registry::default(), options, script_budget: budget, script_template, script_output })
     }
 
     /// Registers a host function reachable from expressions (`f(a, b)`)
@@ -181,6 +184,11 @@ impl Runtime {
         &self.script_template
     }
 
+    /// Lines written by `print`/`warn` since the last call.
+    pub(crate) fn take_script_output(&self) -> Vec<String> {
+        self.script_output.take()
+    }
+
     pub(crate) fn reset_script_budget(&self) {
         self.script_budget.reset();
     }
@@ -191,6 +199,7 @@ impl Runtime {
     /// source with no file of its own.
     pub fn evaluate(&self, doc: &Document, source: &Source, base_dir: &Path) -> Result<EvalOutput, EvalError> {
         self.reset_script_budget();
+        self.script_output.reset();
         let evaluator = Evaluator::new(self, source.clone(), base_dir.to_path_buf());
         let (entries, warnings) = evaluator.run(doc)?;
         Ok(EvalOutput { entries, warnings })

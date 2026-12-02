@@ -43,3 +43,15 @@ fn includes_next_to_a_bare_file_name_still_work() {
     assert!(String::from_utf8_lossy(&output.stdout).contains("x = 1"));
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn script_print_does_not_corrupt_check_json() {
+    let dir = temp_dir("print");
+    std::fs::write(dir.join("main.scor"), "script {\n    print(\"INJECTED\")\n}\n").unwrap();
+    let output = scorium(&dir, &["check", "main.scor", "--json"]);
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).expect("stdout is exactly one JSON value");
+    assert_eq!(result["diagnostics"][0]["severity"], "warning");
+    assert!(result["diagnostics"][0]["message"].as_str().unwrap().contains("INJECTED"));
+    std::fs::remove_dir_all(&dir).ok();
+}
