@@ -228,3 +228,19 @@ impl Expr {
         Self { kind, span }
     }
 }
+
+/// Dropping a deeply nested tree recurses once per level; grow the stack
+/// as needed so a tree the parser accepted can always be dropped.
+impl Drop for Expr {
+    fn drop(&mut self) {
+        let kind = std::mem::replace(&mut self.kind, ExprKind::Nil);
+        crate::stack::grow(move || drop(kind));
+    }
+}
+
+impl Drop for Item {
+    fn drop(&mut self) {
+        let kind = std::mem::replace(&mut self.kind, ItemKind::Call(Expr::new(ExprKind::Nil, self.span)));
+        crate::stack::grow(move || drop(kind));
+    }
+}

@@ -458,19 +458,8 @@ fn nesting_err(src: &str, limit: usize) -> bool {
     }
 }
 
-/// Runs `f` on a thread with a main-thread-sized stack. A debug build
-/// uses several KiB of stack per nesting level, more than the 2 MiB a
-/// test thread gets at the default limit of 256.
-fn with_main_thread_stack(f: impl FnOnce() + Send + 'static) {
-    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(f).unwrap().join().unwrap();
-}
-
 #[test]
 fn nesting_depth_is_limited() {
-    with_main_thread_stack(check_nesting_depth);
-}
-
-fn check_nesting_depth() {
     assert!(!nesting_err("x = ((((((((1))))))))", 8));
     assert!(nesting_err("x = (((((((((1)))))))))", 8));
     assert!(nesting_err("x = [[[[[[[[[1]]]]]]]]]", 8));

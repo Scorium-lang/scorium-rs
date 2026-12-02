@@ -237,6 +237,10 @@ impl<'a> Parser<'a> {
     /// comments right before the closing keyword/brace). Those are also
     /// kept on the last item's [`Trivia::closing`] for the formatter.
     fn parse_block(&mut self, stop: &[TokenKind]) -> Result<(Vec<Item>, Vec<Comment>), SyntaxError> {
+        crate::stack::grow(|| self.parse_block_guarded(stop))
+    }
+
+    fn parse_block_guarded(&mut self, stop: &[TokenKind]) -> Result<(Vec<Item>, Vec<Comment>), SyntaxError> {
         self.enter(self.current_span())?;
         let block = self.parse_block_items(stop);
         self.leave();
@@ -614,6 +618,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_expr_bp(&mut self, min_bp: u8) -> Result<Expr, SyntaxError> {
+        crate::stack::grow(|| self.parse_expr_bp_guarded(min_bp))
+    }
+
+    fn parse_expr_bp_guarded(&mut self, min_bp: u8) -> Result<Expr, SyntaxError> {
         let mut lhs = self.parse_unary()?;
         let mut height = self.height;
         // Comparisons are non-associative: `1 < 2 < 3` is an error, not
@@ -647,6 +655,10 @@ impl<'a> Parser<'a> {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, SyntaxError> {
+        crate::stack::grow(|| self.parse_unary_guarded())
+    }
+
+    fn parse_unary_guarded(&mut self) -> Result<Expr, SyntaxError> {
         match &self.peek().kind {
             TokenKind::Minus | TokenKind::Not => {
                 let t = self.bump();

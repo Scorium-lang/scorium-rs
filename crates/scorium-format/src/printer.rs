@@ -39,6 +39,10 @@ impl Printer<'_> {
     }
 
     fn print_items(&mut self, items: &[Item], depth: usize) {
+        scorium_core::stack::grow(|| self.print_items_guarded(items, depth))
+    }
+
+    fn print_items_guarded(&mut self, items: &[Item], depth: usize) {
         for item in items {
             if item.trivia.blank_line_before {
                 self.out.push('\n');
@@ -213,6 +217,10 @@ impl Printer<'_> {
     /// drops grouping nodes, so ignoring precedence here can turn
     /// `(a + b) * c` into the meaningfully different `a + b * c`.
     fn print_expr_prec(&mut self, expr: &Expr, min_prec: u8) {
+        scorium_core::stack::grow(|| self.print_expr_prec_guarded(expr, min_prec))
+    }
+
+    fn print_expr_prec_guarded(&mut self, expr: &Expr, min_prec: u8) {
         let prec = expr_precedence(expr);
         let parenthesize = prec < min_prec;
         if parenthesize {

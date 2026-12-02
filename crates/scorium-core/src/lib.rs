@@ -10,6 +10,7 @@ pub mod lexer;
 pub mod parser;
 pub mod source;
 pub mod span;
+pub mod stack;
 pub mod token;
 pub mod value;
 

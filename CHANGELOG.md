@@ -49,6 +49,13 @@ versions.
 
 ### Fixed
 
+- Recursion in the parser, evaluator and formatter grows its stack on
+  demand (new dependency: `stacker`), so any configured
+  `max_function_call_depth` or nesting limit works without overflowing
+  the native stack. Before, about 4000 nested `fn` calls overflowed an
+  8 MiB stack in a release build, and debug builds needed more than a
+  2 MiB thread for the default nesting limit. Dropping a deeply nested
+  syntax tree no longer recurses on the native stack either.
 - `scorium-lsp` percent-decodes `file://` URIs, so includes resolve for
   documents in folders with spaces or other escaped characters. A message
   with a huge `Content-Length` is skipped instead of allocated. An error

@@ -83,6 +83,10 @@ impl<'rt> Evaluator<'rt> {
     // -- statements -----------------------------------------------------
 
     fn exec_items(&mut self, items: &[Item]) -> Result<Flow, EvalError> {
+        scorium_core::stack::grow(|| self.exec_items_guarded(items))
+    }
+
+    fn exec_items_guarded(&mut self, items: &[Item]) -> Result<Flow, EvalError> {
         for item in items {
             match self.exec_item(item)? {
                 Flow::Normal => {}
@@ -478,6 +482,10 @@ impl<'rt> Evaluator<'rt> {
     // -- expressions ------------------------------------------------------
 
     fn eval_expr(&mut self, expr: &Expr) -> Result<Value, EvalError> {
+        scorium_core::stack::grow(|| self.eval_expr_guarded(expr))
+    }
+
+    fn eval_expr_guarded(&mut self, expr: &Expr) -> Result<Value, EvalError> {
         match &expr.kind {
             ExprKind::Int(n) => Ok(Value::Int(*n)),
             ExprKind::Float(n) => Ok(Value::Float(*n)),

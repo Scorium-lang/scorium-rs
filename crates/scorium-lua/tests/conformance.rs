@@ -70,17 +70,6 @@ fn stable_v0_2_1_conformance_corpus() {
 #[test]
 fn next_conformance_corpus() {
     let Some(root) = std::env::var_os("SCORIUM_NEXT_FIXTURES").map(PathBuf::from) else { return };
-    // Debug builds need more stack per nesting level than a test thread
-    // has; give the corpus the stack of a main thread.
-    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || run_next_corpus(root)).unwrap().join().unwrap();
-}
-
-/// Draft fixtures that would abort the whole test process. A Scorium
-/// `fn` call takes a few KiB of host stack, so 5000 nested calls do not
-/// fit in 8 MiB.
-const KNOWN_STACK_OVERFLOWS: &[&str] = &["sandbox/deep-recursion-within-configured-depth.json"];
-
-fn run_next_corpus(root: PathBuf) {
     let mut fixture_paths = Vec::new();
     for category in ["values", "evaluation", "diagnostics", "formatter", "sandbox", "schema", "script"] {
         let Ok(entries) = fs::read_dir(root.join(category)) else { continue };
@@ -93,11 +82,6 @@ fn run_next_corpus(root: PathBuf) {
     }
     let mut failures = Vec::new();
     for path in &fixture_paths {
-        let relative = path.strip_prefix(&root).unwrap_or(path);
-        if KNOWN_STACK_OVERFLOWS.iter().any(|known| relative == Path::new(known)) {
-            failures.push(format!("{}: not run, it overflows the host stack", relative.display()));
-            continue;
-        }
         if let Err(error) = run_fixture(path) {
             let first_line = error.lines().next().unwrap_or_default().to_string();
             failures.push(format!("{}: {first_line}", path.strip_prefix(&root).unwrap_or(path).display()));

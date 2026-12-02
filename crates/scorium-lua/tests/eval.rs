@@ -912,3 +912,25 @@ fn list_size_limit_is_per_list() {
     let kind = runtime.evaluate(&doc, &source, Path::new(".")).unwrap_err().kind;
     assert!(matches!(kind, scorium_lua::EvalErrorKind::ListSizeExceeded { .. }), "{kind:?}");
 }
+
+#[test]
+fn deep_recursion_within_the_configured_depth_does_not_overflow_the_stack() {
+    let options = RuntimeOptions { max_function_call_depth: 10_000, ..RuntimeOptions::default() };
+    let src = "fn f(n) {\n    if n == 0 then\n        return 0\n    end\n    return f(n - 1) + 1\n}\nx = f(5000)";
+    let entries = eval_limited(src, options).unwrap();
+    assert_eq!(leaf(&entries, "x"), &Value::Int(5000));
+}
+
+#[test]
+fn deep_nesting_within_a_large_configured_limit_evaluates() {
+    let src = format!("x = {}1{}", "(".repeat(20_000), ")".repeat(20_000));
+    let source = Source::new("<test>", src);
+    let doc = scorium_core::parse_with_nesting_limit(&source, 1_000_000).unwrap();
+    let runtime = Runtime::new().unwrap();
+    let out = runtime.evaluate(&doc, &source, Path::new(".")).unwrap();
+    assert_eq!(leaf(&out.entries, "x"), &Value::Int(1));
+    let nested = format!("x = {}1", "- ".repeat(20_000));
+    let source = Source::new("<test>", nested);
+    let doc = scorium_core::parse_with_nesting_limit(&source, 1_000_000).unwrap();
+    assert_eq!(scorium_format::format(&doc).len(), "x = \n".len() + 20_000 * 3 + 1 - 2);
+}
