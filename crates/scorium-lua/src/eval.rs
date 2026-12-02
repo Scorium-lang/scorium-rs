@@ -38,6 +38,10 @@ pub(crate) struct Evaluator<'rt> {
     sinks: Vec<Vec<Entry>>,
     source: Source,
     base_dir: PathBuf,
+    /// The allowed include root: the entry document's directory. It stays
+    /// the same for the whole evaluation (spec section 6), while
+    /// `base_dir` follows the file being evaluated.
+    include_root: PathBuf,
     ancestors: Vec<PathBuf>,
     loop_iterations: u64,
     function_call_depth: u32,
@@ -52,6 +56,7 @@ impl<'rt> Evaluator<'rt> {
             functions: HashMap::new(),
             sinks: vec![Vec::new()],
             source,
+            include_root: base_dir.clone(),
             base_dir,
             ancestors: Vec::new(),
             loop_iterations: 0,
@@ -296,7 +301,7 @@ impl<'rt> Evaluator<'rt> {
 
         let include_path = Path::new(&path_str);
         let resolved = self.base_dir.join(include_path);
-        if !include_allowed(&self.base_dir, include_path, &resolved, options.include_policy.allow_parent_traversal) {
+        if !include_allowed(&self.include_root, include_path, &resolved, options.include_policy.allow_parent_traversal) {
             return Err(self.err(EvalErrorKind::IncludePathDenied { path: path_str, span }));
         }
         let canonical = resolved.canonicalize().unwrap_or_else(|_| resolved.clone());
@@ -707,44 +712,38 @@ impl<'rt> Evaluator<'rt> {
     }
 }
 
-/// The include containment check (spec §6), enforced on canonical paths:
+/// The include containment check (spec section 6), enforced on canonical
+/// paths against the allowed `root`, which is fixed for the evaluation:
 ///
 /// - an absolute (or drive/root-prefixed) path is always denied;
 /// - a `..` component is denied unless the host allows parent traversal;
-/// - the canonical target must stay inside the canonical base directory,
-///   lifted by as many levels as the path's own `..` components climb, so
-///   a symlink can never reach further than the text of the path does.
+/// - whatever the traversal setting, the canonical target must be inside
+///   the canonical root. `..` can move between directories inside the
+///   root, never out of it, and neither can a symlink.
 ///
-/// An empty or relative base directory is made absolute against the
-/// current directory first. Any failure to canonicalize the base, or the
-/// target for a reason other than "not found", denies the include. A
-/// missing target is let through so the read reports `include_io`.
-fn include_allowed(base_dir: &Path, include_path: &Path, resolved: &Path, allow_parent_traversal: bool) -> bool {
+/// An empty or relative root is made absolute against the current
+/// directory first. A target that does not exist is checked through its
+/// nearest existing ancestor, so a missing file inside the root goes on to
+/// fail with `include_io`. Any other canonicalization failure denies.
+fn include_allowed(root: &Path, include_path: &Path, resolved: &Path, allow_parent_traversal: bool) -> bool {
     if include_path.components().any(|c| matches!(c, Component::Prefix(_) | Component::RootDir)) {
         return false;
     }
-    let mut depth = 0i64;
-    let mut lowest = 0i64;
-    for component in include_path.components() {
-        match component {
-            Component::ParentDir => {
-                if !allow_parent_traversal {
-                    return false;
-                }
-                depth -= 1;
-                lowest = lowest.min(depth);
-            }
-            Component::Normal(_) => depth += 1,
-            _ => {}
-        }
+    if !allow_parent_traversal && include_path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return false;
     }
-    let Some(base) = absolute_dir(base_dir).and_then(|dir| dir.canonicalize().ok()) else { return false };
-    let climb = usize::try_from(-lowest).unwrap_or(usize::MAX);
-    let root = base.ancestors().nth(climb).or_else(|| base.ancestors().last()).unwrap_or(base.as_path()).to_path_buf();
+    let Some(root) = absolute_dir(root).and_then(|dir| dir.canonicalize().ok()) else { return false };
     let Some(target) = absolute_dir(resolved) else { return false };
-    match target.canonicalize() {
-        Ok(target) => target.starts_with(&root),
-        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    let mut checked = target.as_path();
+    loop {
+        match checked.canonicalize() {
+            Ok(canonical) => return canonical.starts_with(&root),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => match checked.parent() {
+                Some(parent) => checked = parent,
+                None => return false,
+            },
+            Err(_) => return false,
+        }
     }
 }
 

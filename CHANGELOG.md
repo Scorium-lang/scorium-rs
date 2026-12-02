@@ -30,9 +30,14 @@ versions.
   canonicalization failed, and a symlink pointing outside the directory was
   followed. Base directories are made absolute first, and canonicalization
   failures deny the include.
-- `allow_parent_traversal = true` now allows `..` and nothing more: absolute
-  paths and symlink escapes beyond the levels the path climbs stay denied
-  (spec section 6). A base directory of `/` works.
+- Include containment is checked against one root for the whole
+  evaluation, the entry document's directory (spec section 6). Before, each
+  included file was checked against its own directory, so a nested include
+  could climb out of the project one level at a time.
+  `allow_parent_traversal = true` now allows `..` only between directories
+  inside that root; absolute paths and symlink escapes stay denied. A
+  missing target is checked through its nearest existing parent directory.
+  A base directory of `/` works.
 
 ### Fixed
 

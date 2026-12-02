@@ -92,15 +92,19 @@ compiled chunks; allocation failure is reported as a `script_error`.
 
 - `enabled` (default `true`) -- the host can turn includes off entirely.
 - `allow_parent_traversal` (default `false`) -- when `false`, `..` path
-  components are rejected. Setting it to `true` allows `..`, and nothing
-  else: absolute paths are always rejected, and the canonical target must
-  stay inside the including file's directory, lifted by as many levels as
-  the path's own `..` components climb. A symlink can never reach further
-  than the text of the path does.
-- Containment is checked on canonical paths. A relative or empty base
-  directory (a bare `main.scor` on the command line) is made absolute
-  first, and a base or target that cannot be canonicalized is denied
-  (a missing target still reports `include_io`).
+  components are rejected. Setting it to `true` allows `..` to move
+  between directories inside the include root, never out of it. Absolute
+  paths are always rejected.
+- The include root is the entry document's directory and stays the same
+  for the whole evaluation: an included file resolves its own includes
+  from its own directory, but containment is always checked against the
+  root.
+- Containment is checked on canonical paths, so a symlink cannot leave
+  the root either. A relative or empty root (a bare `main.scor` on the
+  command line) is made absolute first. A missing target is checked
+  through its nearest existing parent directory: inside the root the
+  include fails with `include_io`, outside it is denied. Any other
+  canonicalization failure denies the include.
 - Include **cycles** are detected and reported with the full include chain.
 - Relative paths resolve against the including file's directory.
 

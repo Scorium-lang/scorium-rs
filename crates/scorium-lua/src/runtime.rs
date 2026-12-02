@@ -21,8 +21,9 @@ use crate::script_output::ScriptOutput;
 pub struct IncludePolicy {
     pub enabled: bool,
     /// If `false` (the default), include paths with a `..` component are
-    /// rejected rather than allowed to walk above the including file's
-    /// directory. Absolute paths and symlink escapes are rejected too.
+    /// rejected. If `true`, `..` may move between directories inside the
+    /// include root (the entry document's directory), never out of it.
+    /// Absolute paths and symlink escapes are rejected either way.
     pub allow_parent_traversal: bool,
 }
 

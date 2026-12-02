@@ -691,35 +691,63 @@ fn symlink_escapes_are_denied_for_relative_base_dirs() {
     std::fs::remove_dir_all(&root).ok();
 }
 
-#[cfg(unix)]
-#[test]
-fn parent_traversal_opt_in_still_denies_absolute_paths_and_symlink_escapes() {
-    use std::os::unix::fs::symlink;
-
-    let root = std::env::temp_dir().join(format!("scorium-test-traversal-{}", std::process::id()));
-    let base = root.join("project").join("conf");
-    std::fs::create_dir_all(&base).unwrap();
-    std::fs::write(root.join("project").join("shared.scor"), "shared = 1\n").unwrap();
-    std::fs::write(root.join("secret.scor"), "secret = 1\n").unwrap();
-    symlink(root.join("secret.scor"), root.join("project").join("link.scor")).unwrap();
-
-    // `..` itself is allowed once the host opts in.
-    let source = Source::new("<test>", "include \"../shared.scor\"");
-    let doc = scorium_core::parse(&source).unwrap();
-    let runtime = Runtime::with_options(RuntimeOptions {
+fn traversal_runtime() -> Runtime {
+    Runtime::with_options(RuntimeOptions {
         include_policy: IncludePolicy { enabled: true, allow_parent_traversal: true },
         ..RuntimeOptions::default()
     })
-    .unwrap();
-    let out = runtime.evaluate(&doc, &source, &base).unwrap();
-    assert_eq!(leaf(&out.entries, "shared"), &Value::Int(1));
+    .unwrap()
+}
 
-    // A symlink may not reach further than the path's own `..` climbs.
-    let kind = include_err(&base, "include \"../link.scor\"", true);
-    assert!(matches!(kind, scorium_lua::EvalErrorKind::IncludePathDenied { .. }), "{kind:?}");
+#[cfg(unix)]
+#[test]
+fn parent_traversal_opt_in_stays_inside_the_include_root() {
+    use std::os::unix::fs::symlink;
+
+    let root = std::env::temp_dir().join(format!("scorium-test-traversal-{}", std::process::id()));
+    let base = root.join("project");
+    std::fs::create_dir_all(base.join("sub")).unwrap();
+    std::fs::write(base.join("sub").join("a.scor"), "include \"../theme.scor\"\n").unwrap();
+    std::fs::write(base.join("theme.scor"), "@accent = teal\n").unwrap();
+    std::fs::write(root.join("secret.scor"), "secret = 1\n").unwrap();
+    std::fs::write(base.join("sub").join("escape.scor"), "include \"../../secret.scor\"\n").unwrap();
+    symlink(root.join("secret.scor"), base.join("link.scor")).unwrap();
+
+    // `..` may move between directories inside the root.
+    let source = Source::new("<test>", "include \"sub/a.scor\"\nx = $accent");
+    let doc = scorium_core::parse(&source).unwrap();
+    let out = traversal_runtime().evaluate(&doc, &source, &base).unwrap();
+    assert_eq!(leaf(&out.entries, "x"), &Value::Str("teal".into()));
+
+    // ...but never out of it, from the entry file or from an included one:
+    // the root stays the entry's directory for the whole evaluation.
+    for src in ["include \"../secret.scor\"", "include \"sub/escape.scor\"", "include \"sub/../link.scor\""] {
+        let kind = include_err(&base, src, true);
+        assert!(matches!(kind, scorium_lua::EvalErrorKind::IncludePathDenied { .. }), "{src}: {kind:?}");
+    }
     // Absolute paths stay denied.
     let absolute = format!("include {:?}", root.join("secret.scor").display().to_string());
     let kind = include_err(&base, &absolute, true);
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::IncludePathDenied { .. }), "{kind:?}");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_missing_include_target_is_checked_through_its_nearest_existing_parent() {
+    use std::os::unix::fs::symlink;
+
+    let root = std::env::temp_dir().join(format!("scorium-test-missing-{}", std::process::id()));
+    let base = root.join("project");
+    std::fs::create_dir_all(&base).unwrap();
+    std::fs::create_dir_all(root.join("outside")).unwrap();
+    symlink(root.join("outside"), base.join("linked")).unwrap();
+
+    // Missing inside the root: the read fails with include_io.
+    let kind = include_err(&base, "include \"nowhere/missing.scor\"", false);
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::IncludeIo { .. }), "{kind:?}");
+    // Missing, but its nearest existing parent is outside the root: denied.
+    let kind = include_err(&base, "include \"linked/missing.scor\"", false);
     assert!(matches!(kind, scorium_lua::EvalErrorKind::IncludePathDenied { .. }), "{kind:?}");
     std::fs::remove_dir_all(&root).ok();
 }
