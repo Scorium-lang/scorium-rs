@@ -12,6 +12,9 @@
 mod budget;
 mod error;
 mod eval;
+mod lua_pattern;
+mod lua_strlib;
+mod lua_tablelib;
 mod registry;
 mod runtime;
 mod sandbox;

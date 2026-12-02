@@ -588,3 +588,67 @@ fn each_script_block_gets_a_fresh_budget() {
     let doc = scorium_core::parse(&source).unwrap();
     runtime.evaluate(&doc, &source, Path::new(".")).unwrap();
 }
+
+#[test]
+fn catastrophic_pattern_backtracking_is_bounded_by_the_budget() {
+    let options = RuntimeOptions { max_script_instructions: 1_000_000, ..RuntimeOptions::default() };
+    let started = std::time::Instant::now();
+    let kind = eval_err_with_options(
+        "script {\n    local s = string.rep('a', 40)\n    local ok = pcall(string.find, s, string.rep('a-', 12) .. 'b')\n    s:find(string.rep('a-', 12) .. 'b')\n}",
+        options,
+    );
+    assert!(kind.to_string().contains("instruction budget"), "{kind}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "took {:?}", started.elapsed());
+}
+
+#[test]
+fn plain_find_and_huge_table_moves_are_bounded_by_the_budget() {
+    let options = RuntimeOptions { max_script_instructions: 1_000_000, ..RuntimeOptions::default() };
+    let kind = eval_err_with_options("script {\n    table.move({}, 1, 1e15, 2)\n}", options.clone());
+    assert!(kind.to_string().contains("instruction budget"), "{kind}");
+    let kind = eval_err_with_options(
+        "script {\n    local t = setmetatable({}, { __len = function() return 1e15 end })\n    table.insert(t, 1, 'x')\n}",
+        options.clone(),
+    );
+    assert!(kind.to_string().contains("instruction budget"), "{kind}");
+    let kind = eval_err_with_options(
+        "script {\n    local s = string.rep('a', 2000000)\n    s:find(string.rep('a', 1000) .. 'b', 1, true)\n}",
+        options,
+    );
+    assert!(kind.to_string().contains("instruction budget"), "{kind}");
+}
+
+#[test]
+fn pattern_functions_keep_lua_semantics() {
+    let _entries = eval(
+        r#"script {
+    assert(string.find("hello world", "o w") == 5)
+    assert(select(2, ("hello"):find("l+")) == 4)
+    assert(string.find("a.b", ".", 1, true) == 2)
+    assert(string.find("abc", "b", -1) == nil)
+    assert(string.match("  trim  ", "^%s*(.-)%s*$") == "trim")
+    local k, v = string.match("key = value", "(%w+)%s*=%s*(%w+)")
+    assert(k == "key" and v == "value")
+    assert(string.match("abc", "()b") == 2)
+    local words = {}
+    for w in ("one two  three"):gmatch("%a+") do words[#words + 1] = w end
+    assert(table.concat(words, ",") == "one,two,three")
+    local out, n = string.gsub("hello world", "o", "0")
+    assert(out == "hell0 w0rld" and n == 2)
+    assert(string.gsub("abc", "%w", "%0%0") == "aabbcc")
+    assert(string.gsub("$name is $age", "%$(%w+)", { name = "ann", age = 7 }) == "ann is 7")
+    assert(string.gsub("abc", "b", function(c) return c:upper() end) == "aBc")
+    assert(string.gsub("abc", "", "-") == "-a-b-c-")
+    assert(string.gsub("abc", "x*", "-") == "-a-b-c-")
+    assert(string.gsub("aaa", "a", "b", 2) == "bba")
+    assert(string.gsub("hello", "^h", "j") == "jello")
+    assert(not pcall(string.find, "a", "[a"))
+    assert(not pcall(string.gsub, "a", "a", "%2"))
+    assert(table.remove({1, 2, 3}) == 3)
+    local t = {1, 3}
+    table.insert(t, 2, 2)
+    assert(table.concat(t, ",") == "1,2,3")
+    assert(table.concat(table.move({1, 2, 3}, 1, 3, 2, {}), ",", 2, 4) == "1,2,3")
+}"#,
+    );
+}

@@ -65,7 +65,15 @@ The instruction limit is enforced by an instruction-counting hook that fires
 on every 1000th VM instruction; exceeding it raises a `script_error`.
 Exhaustion is terminal: the script's `pcall` and `xpcall` are wrapped so
 they re-raise the budget error instead of letting the script swallow it and
-keep running. The
+keep running.
+
+Some library functions do their work inside a single VM instruction, out of
+the hook's sight. `string.find`, `string.match`, `string.gmatch`, and
+`string.gsub` therefore use a port of Lua's pattern matcher that charges
+every matching step to the same budget (a backtracking pattern can
+otherwise run for hours), and `table.move`, `table.insert`, and
+`table.remove` charge the length of their element-shifting loops before
+running. The
 loop limit is checked once per iteration and raises `loop_budget_exceeded`.
 The call-depth limit prevents recursive Scorium functions from overflowing
 the host's Rust stack.

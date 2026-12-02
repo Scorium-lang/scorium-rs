@@ -28,6 +28,15 @@ impl Budget {
         self.exhausted.set(false);
     }
 
+    /// Steps left before exhaustion (`0` once exhausted).
+    pub(crate) fn remaining(&self) -> u64 {
+        if self.exhausted.get() {
+            0
+        } else {
+            self.remaining.get()
+        }
+    }
+
     /// Spends `steps`, failing (and latching) when they use up what is left.
     pub(crate) fn charge(&self, steps: u64) -> mlua::Result<()> {
         self.check()?;

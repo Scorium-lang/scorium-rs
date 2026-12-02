@@ -18,6 +18,10 @@ versions.
 - A script can no longer catch its own instruction-budget error with
   `pcall` or `xpcall` and loop forever. Exhaustion is latched and re-raised
   until the block ends.
+- Lua pattern matching (`string.find`, `match`, `gmatch`, `gsub`) and the
+  element loops in `table.move`, `table.insert`, and `table.remove` count
+  against the script instruction budget. A backtracking pattern or a huge
+  `table.move` used to run unbounded inside a single VM instruction.
 
 ## [0.1.4] - 2026-08-31
 

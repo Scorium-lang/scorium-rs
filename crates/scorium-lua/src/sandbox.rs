@@ -11,6 +11,7 @@
 use mlua::{Function, Lua, MultiValue, Table, Value as LuaValue};
 
 use crate::budget::Budget;
+use crate::{lua_strlib, lua_tablelib};
 
 /// Base functions and values a script can see.
 const BASE_ALLOWLIST: &[&str] = &[
@@ -74,13 +75,20 @@ const MATH_ALLOWLIST: &[&str] = &[
     "ult",
 ];
 
-/// Removes what a script could still reach outside its `_ENV`. Every
-/// string shares one metatable whose `__index` is the state's real
-/// `string` table, so `("").dump` would find `string.dump` even though
-/// the block's own `string` copy leaves it out.
-pub(crate) fn harden(lua: &Lua) -> mlua::Result<()> {
-    let string: Table = lua.globals().raw_get("string")?;
-    string.raw_set("dump", LuaValue::Nil)
+/// Hardens the state's own library tables before the template copies
+/// them. Every string shares one metatable whose `__index` is the state's
+/// real `string` table, so `("").dump` would find `string.dump` even
+/// though the block's own `string` copy leaves it out, and `s:find(p)`
+/// calls the real `string.find`. The pattern functions and the looping
+/// `table` functions are replaced with versions that charge their work to
+/// the instruction budget (see `lua_strlib.rs` and `lua_tablelib.rs`).
+pub(crate) fn harden(lua: &Lua, budget: &Budget, memory_limit: usize) -> mlua::Result<()> {
+    let globals = lua.globals();
+    let string: Table = globals.raw_get("string")?;
+    string.raw_set("dump", LuaValue::Nil)?;
+    lua_strlib::install(lua, &string, budget, memory_limit)?;
+    let table: Table = globals.raw_get("table")?;
+    lua_tablelib::install(lua, &table, budget)
 }
 
 /// Builds the allowlisted template every block's environment is copied

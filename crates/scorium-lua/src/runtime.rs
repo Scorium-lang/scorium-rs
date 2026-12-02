@@ -131,7 +131,7 @@ impl Runtime {
                 Ok(mlua::VmState::Continue)
             });
         }
-        sandbox::harden(&lua)?;
+        sandbox::harden(&lua, &budget, options.max_lua_memory_bytes)?;
         let script_template = sandbox::template(&lua, &budget)?;
         Ok(Self { lua, registry: Registry::default(), options, script_budget: budget, script_template })
     }
