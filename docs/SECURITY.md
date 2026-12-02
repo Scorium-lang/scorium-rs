@@ -36,11 +36,21 @@ with **only** these standard libraries:
 | **Removed entirely** | `io`, `os`, `package`, `debug`, `loadfile`, `dofile`, `require`, `loadlib` |
 
 There is no `os.execute`, no `io.open`, no `package.loadlib`, no
-`debug.getregistry`. The globals table is the only one exposed, and it
-contains only the safe libraries plus the host-registered values/functions
-in scope for that block. State-wide base functions that bypass an isolated
-block environment (`collectgarbage`, `getmetatable`, and `load`) are also
-removed.
+`debug.getregistry`. Each block's environment is built from an explicit
+allowlist, not by removing names from the full set of globals:
+
+| Allowed | |
+| --- | --- |
+| Base | `assert error ipairs next pairs pcall print rawequal rawget rawlen rawset select setmetatable tonumber tostring type warn xpcall _VERSION` |
+| `string` | everything except `dump` |
+| `table` | everything |
+| `math` | everything except `random`, `randomseed`, and the Lua 5.3 compatibility functions (`atan2 cosh sinh tanh pow frexp ldexp log10`) |
+
+Everything else is unreachable, including `load`, `loadfile`, `dofile`,
+`collectgarbage`, and `getmetatable`. `string.dump` is also removed from
+the state's shared `string` table, which strings reach through their
+metatable (`("").dump`). The host-registered values and functions in scope
+are added on top.
 
 ### Resource limits
 

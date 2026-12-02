@@ -7,13 +7,14 @@ use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use mlua::{Lua, LuaOptions, StdLib};
+use mlua::{Lua, LuaOptions, StdLib, Table};
 use scorium_core::entry::Entry;
 use scorium_core::{Document, Source, Value};
 
 use crate::error::EvalError;
 use crate::eval::Evaluator;
 use crate::registry::Registry;
+use crate::sandbox;
 
 /// Whether, and how strictly, `include "..."` is allowed.
 #[derive(Debug, Clone)]
@@ -104,13 +105,15 @@ pub struct EvalOutput {
 }
 
 /// A sandboxed evaluation environment: a restricted Lua state (no `io`,
-/// `os`, `package`, `debug`, process, or network access -- only `math`,
-/// `string`, and `table`) plus the host's function/value registrations.
+/// `os`, `package`, `debug`, process, or network access -- only an
+/// allowlisted subset of the base functions, `math`, `string`, and
+/// `table`) plus the host's function/value registrations.
 pub struct Runtime {
     lua: Lua,
     registry: Registry,
     options: RuntimeOptions,
     script_budget: Rc<Cell<u64>>,
+    script_template: Table,
 }
 
 impl Runtime {
@@ -135,7 +138,9 @@ impl Runtime {
                 Ok(mlua::VmState::Continue)
             });
         }
-        Ok(Self { lua, registry: Registry::default(), options, script_budget: budget })
+        sandbox::harden(&lua)?;
+        let script_template = sandbox::template(&lua)?;
+        Ok(Self { lua, registry: Registry::default(), options, script_budget: budget, script_template })
     }
 
     /// Registers a host function reachable from expressions (`f(a, b)`)
@@ -177,6 +182,10 @@ impl Runtime {
 
     pub(crate) fn registry(&self) -> &Registry {
         &self.registry
+    }
+
+    pub(crate) fn script_template(&self) -> &Table {
+        &self.script_template
     }
 
     pub(crate) fn reset_script_budget(&self) {

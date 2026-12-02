@@ -2,6 +2,7 @@ use std::cell::Cell;
 use std::path::Path;
 use std::rc::Rc;
 
+use miette::Diagnostic as _;
 use scorium_core::entry::Entry;
 use scorium_core::{Source, Value};
 use scorium_lua::{IncludePolicy, Runtime, RuntimeOptions};
@@ -390,6 +391,41 @@ fn script_globals_and_library_mutations_do_not_leak_between_blocks() {
 fn script_cannot_reach_shared_vm_state_through_base_functions() {
     let _entries =
         eval("script {\n    assert(collectgarbage == nil)\n    assert(getmetatable == nil)\n    assert(load == nil)\n}");
+}
+
+#[test]
+fn script_cannot_load_files_or_code() {
+    let _entries = eval(
+        "script {\n    assert(dofile == nil)\n    assert(loadfile == nil)\n    assert(require == nil)\n    assert(string.dump == nil)\n    assert((\"\").dump == nil)\n}",
+    );
+}
+
+#[test]
+fn script_cannot_read_a_file_through_loadfile() {
+    let dir = std::env::temp_dir().join(format!("scorium-loadfile-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let secret = dir.join("secret.lua");
+    std::fs::write(&secret, "return 'TOPSECRET'").unwrap();
+    let src = format!("script {{\n    local f = loadfile({:?})\n    error(f())\n}}", secret.display().to_string());
+    let kind = eval_err(&src);
+    let message = kind.to_string();
+    assert_eq!(kind.code().map(|c| c.to_string()).as_deref(), Some("scorium::eval::script_error"));
+    assert!(!message.contains("TOPSECRET"), "{message}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn script_environment_is_an_allowlist() {
+    let _entries = eval(
+        "script {\n    local names = {}\n    for k in pairs(_G) do names[#names + 1] = k end\n    table.sort(names)\n    assert(table.concat(names, ' ') == '_G _VERSION assert error ipairs math next pairs pcall print rawequal rawget rawlen rawset select setmetatable string table tonumber tostring type warn xpcall', table.concat(names, ' '))\n}",
+    );
+}
+
+#[test]
+fn script_math_has_no_randomness_or_compat_functions() {
+    let _entries = eval(
+        "script {\n    for _, name in ipairs({'random', 'randomseed', 'atan2', 'cosh', 'sinh', 'tanh', 'pow', 'frexp', 'ldexp', 'log10'}) do\n        assert(math[name] == nil, name)\n    end\n    assert(math.floor(2.5) == 2)\n}",
+    );
 }
 
 #[test]

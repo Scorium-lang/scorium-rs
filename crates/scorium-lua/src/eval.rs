@@ -22,6 +22,7 @@ use scorium_core::{ColorValue, DurationUnit, DurationValue, Source, Span, Value}
 use crate::error::{EvalError, EvalErrorKind};
 use crate::registry::HostFunction;
 use crate::runtime::{IncludeResolver, Runtime};
+use crate::sandbox;
 use crate::scope::Scope;
 use crate::value_bridge;
 
@@ -245,40 +246,13 @@ impl<'rt> Evaluator<'rt> {
 
     fn exec_script(&mut self, block: &ScriptBlock, span: Span) -> Result<(), EvalError> {
         let lua = self.runtime.lua();
-        let globals = lua.globals();
-        let env = lua.create_table().map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
-
-        // Each block receives a fresh environment. Copying the restricted
-        // base globals prevents one config (or an earlier block) from
-        // leaking globals into the next; copying library tables prevents
-        // `math.abs = ...`-style mutation from poisoning later blocks.
-        for pair in globals.clone().pairs::<mlua::Value, mlua::Value>() {
-            let (key, value) = pair.map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
-            if let mlua::Value::String(name) = &key {
-                // These base functions operate on state outside `_ENV` and
-                // would let one supposedly isolated block mutate the shared
-                // Lua VM (for example through the string metatable), disable
-                // garbage collection, or compile a chunk in the real global
-                // environment.
-                if ["_G", "collectgarbage", "getmetatable", "load"].iter().any(|blocked| name.as_bytes() == blocked.as_bytes()) {
-                    continue;
-                }
-            }
-            let value = match value {
-                mlua::Value::Table(table) => {
-                    let copy =
-                        lua.create_table().map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
-                    for entry in table.pairs::<mlua::Value, mlua::Value>() {
-                        let (k, v) = entry.map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
-                        copy.raw_set(k, v).map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
-                    }
-                    mlua::Value::Table(copy)
-                }
-                other => other,
-            };
-            env.raw_set(key, value).map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
-        }
-        env.set("_G", env.clone()).map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
+        // Each block receives a fresh copy of the allowlisted environment
+        // (see `sandbox.rs`), so one block cannot leak globals or library
+        // mutations into the next, and nothing outside the allowlist
+        // (`load`, `dofile`, `loadfile`, `collectgarbage`, `getmetatable`,
+        // ...) is reachable at all.
+        let env = sandbox::fresh_env(lua, self.runtime.script_template())
+            .map_err(|e| self.err(EvalErrorKind::ScriptError { message: e.to_string(), span }))?;
 
         for (name, value) in self.scope.all_visible(self.runtime.registry()) {
             let lv = value_bridge::to_lua(lua, &value)

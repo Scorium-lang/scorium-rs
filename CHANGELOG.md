@@ -9,6 +9,13 @@ versions.
 
 ## [Unreleased]
 
+### Security
+
+- `script { }` blocks run in an environment built from an allowlist. Before
+  this, `dofile` and `loadfile` were reachable and could read any file the
+  host process could read. `string.dump`, `math.random`, `math.randomseed`,
+  and the Lua 5.3 compatibility math functions are gone too.
+
 ## [0.1.4] - 2026-08-31
 
 ### Added

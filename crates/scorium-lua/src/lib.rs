@@ -13,6 +13,7 @@ mod error;
 mod eval;
 mod registry;
 mod runtime;
+mod sandbox;
 mod scope;
 mod value_bridge;
 
