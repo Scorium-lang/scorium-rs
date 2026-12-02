@@ -41,6 +41,13 @@ versions.
 
 ### Fixed
 
+- Function parameters and `for` loop variables are no longer reassigned by
+  a `name = value` item; it emits a leaf, as the spec requires. Only
+  `local` bindings are reassigned.
+- A `for` loop whose start, stop and step are all integers runs in exact
+  64-bit arithmetic (`for i = 9007199254740993, 9007199254740993` runs
+  once) and ends instead of overflowing when the next value would leave
+  the `Int` range.
 - Parsing follows spec section 1. Only one item per line: `a = 1 b = 2`
   and `f() f()` are `scorium::parse::unexpected_token`. A bare `return`
   never takes its value from the next line, and `return }` works.

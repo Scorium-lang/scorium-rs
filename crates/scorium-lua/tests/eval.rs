@@ -814,3 +814,37 @@ fn memory_limit_cannot_be_caught_by_pcall() {
     );
     assert!(kind.to_string().contains("memory limit"), "{kind}");
 }
+
+#[test]
+fn parameters_and_loop_variables_are_not_reassigned() {
+    let entries = eval("fn f(a) {\n    a = a + 1\n    return a\n}\nx = f(1)");
+    assert_eq!(entries.len(), 2, "{entries:?}");
+    assert_eq!(leaf(&entries, "a"), &Value::Int(2));
+    assert_eq!(leaf(&entries, "x"), &Value::Int(1));
+    let entries = eval("for i = 1, 2 do\n    i = i * 10\nend");
+    let values: Vec<_> = entries
+        .iter()
+        .map(|e| match e {
+            Entry::Leaf(l) => l.value.clone(),
+            _ => panic!(),
+        })
+        .collect();
+    assert_eq!(values, vec![Value::Int(10), Value::Int(20)]);
+    // A local still advances a loop counter.
+    let entries = eval("local i = 0\nwhile i < 3 do\n    i = i + 1\nend\nx = i");
+    assert_eq!(leaf(&entries, "x"), &Value::Int(3));
+}
+
+#[test]
+fn integer_for_loops_are_exact_and_stop_before_overflow() {
+    let entries = eval("for i = 9007199254740993, 9007199254740993 do\n    x = i\nend");
+    assert_eq!(entries.len(), 1);
+    assert_eq!(leaf(&entries, "x"), &Value::Int(9_007_199_254_740_993));
+    let entries = eval("for i = 9223372036854775806, 9223372036854775807 do\n    x = i\nend");
+    assert_eq!(entries.len(), 2);
+    let entries = eval("for i = -9223372036854775807, -9223372036854775807 - 1, -1 do\n    x = i\nend");
+    assert_eq!(entries.len(), 2);
+    let entries = eval("for i = 0.5, 2 do\n    x = i\nend");
+    let Entry::Leaf(last) = entries.last().unwrap() else { panic!() };
+    assert_eq!((entries.len(), &last.value), (2, &Value::Float(1.5)));
+}

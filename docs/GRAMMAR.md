@@ -234,7 +234,10 @@ end
 ```
 
 `@`-defined variables are **not** reassignable through this mechanism; only
-`local`s are.
+`local`s are. Function parameters and `for` loop variables are not either:
+inside `fn f(a)`, `a = a + 1` emits a leaf `a` and leaves the parameter
+unchanged. A node body is a boundary: inside it only locals declared in
+that same body are reassigned.
 
 ---
 

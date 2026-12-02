@@ -17,9 +17,16 @@ use scorium_core::Value;
 
 use crate::registry::Registry;
 
+/// A lexical binding. Only `local` bindings can be reassigned by a
+/// `key = value` item; parameters and `for` loop variables cannot.
+struct Binding {
+    value: Value,
+    reassignable: bool,
+}
+
 #[derive(Default)]
 pub struct Scope {
-    lexical: Vec<HashMap<String, Value>>,
+    lexical: Vec<HashMap<String, Binding>>,
     vardefs: HashMap<String, Value>,
     /// A stack of `lexical.len()` snapshots, one per currently-open node
     /// body -- see [`Self::is_reassignable_local`].
@@ -54,33 +61,44 @@ impl Scope {
         }
     }
 
+    /// Binds a `local`, which a later `name = value` item may reassign.
     pub fn set_local(&mut self, name: String, value: Value) {
-        self.lexical.last_mut().expect("at least one scope always present").insert(name, value);
+        self.bind(name, value, true);
     }
 
-    /// Is `name` a lexically-scoped local declared *within the
-    /// innermost currently-open node body* (not an `@`-vardef, not a
-    /// sibling leaf, not a host value, and not a local from further out
-    /// -- e.g. a function's parameters aren't reassignable from inside a
-    /// node the function's body opens)? `key = value` reassigns such a
-    /// local rather than emitting a leaf exactly when this is true --
-    /// this is what lets `n = n + 1` advance a `while` loop counter
-    /// while `service { port = port }` still emits a `port` leaf even
-    /// though `port` is also a function parameter. See
-    /// [`Self::reassign_local`] and `docs/GRAMMAR.md`.
+    /// Binds a function parameter or `for` loop variable. It resolves
+    /// like a local but is never reassigned: `port = port` inside a
+    /// function emits a leaf.
+    pub fn set_fixed(&mut self, name: String, value: Value) {
+        self.bind(name, value, false);
+    }
+
+    fn bind(&mut self, name: String, value: Value, reassignable: bool) {
+        self.lexical.last_mut().expect("at least one scope always present").insert(name, Binding { value, reassignable });
+    }
+
+    /// Does `key = value` reassign `name` instead of emitting a leaf
+    /// (spec section 1, Reassignment)? Exactly when the innermost visible
+    /// binding named `name` came from `local` and was declared within the
+    /// innermost currently-open node body. This is what lets `n = n + 1`
+    /// advance a `while` loop counter while `service { port = port }`
+    /// and a function's `a = a + 1` (with `a` a parameter) emit leaves.
     pub fn is_reassignable_local(&self, name: &str) -> bool {
         let boundary = self.node_boundaries.last().copied().unwrap_or(0);
-        self.lexical[boundary..].iter().any(|frame| frame.contains_key(name))
+        for (depth, frame) in self.lexical.iter().enumerate().rev() {
+            if let Some(binding) = frame.get(name) {
+                return depth >= boundary && binding.reassignable;
+            }
+        }
+        false
     }
 
-    /// Updates an existing local in whichever frame currently holds it.
-    /// Panics if `name` isn't reassignable -- callers must check
+    /// Updates the innermost binding of `name`. Callers must check
     /// [`Self::is_reassignable_local`] first.
     pub fn reassign_local(&mut self, name: &str, value: Value) {
-        let boundary = self.node_boundaries.last().copied().unwrap_or(0);
-        for frame in self.lexical[boundary..].iter_mut().rev() {
-            if frame.contains_key(name) {
-                frame.insert(name.to_string(), value);
+        for frame in self.lexical.iter_mut().rev() {
+            if let Some(binding) = frame.get_mut(name) {
+                binding.value = value;
                 return;
             }
         }
@@ -93,8 +111,8 @@ impl Scope {
 
     pub fn lookup(&self, name: &str, registry: &Registry) -> Option<Value> {
         for frame in self.lexical.iter().rev() {
-            if let Some(v) = frame.get(name) {
-                return Some(v.clone());
+            if let Some(binding) = frame.get(name) {
+                return Some(binding.value.clone());
             }
         }
         if let Some(v) = self.vardefs.get(name) {
@@ -110,7 +128,7 @@ impl Scope {
         let mut out = registry.values.clone();
         out.extend(self.vardefs.clone());
         for frame in &self.lexical {
-            out.extend(frame.clone());
+            out.extend(frame.iter().map(|(name, binding)| (name.clone(), binding.value.clone())));
         }
         out
     }

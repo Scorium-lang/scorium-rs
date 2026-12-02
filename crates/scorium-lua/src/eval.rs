@@ -193,37 +193,73 @@ impl<'rt> Evaluator<'rt> {
         result
     }
 
+    /// The numeric `for`. When start, stop and step are all `Int` it runs
+    /// in exact `i64` arithmetic and ends, without an overflow error, when
+    /// the next value would leave the `Int` range (spec section 3).
+    /// Otherwise it steps in `f64`.
     fn exec_for(&mut self, stmt: &ForStmt, span: Span) -> Result<Flow, EvalError> {
-        let start = self.eval_number(&stmt.start)?;
-        let stop = self.eval_number(&stmt.stop)?;
+        let start = self.eval_expr(&stmt.start)?;
+        let stop = self.eval_expr(&stmt.stop)?;
         let step = match &stmt.step {
-            Some(e) => self.eval_number(e)?,
+            Some(e) => self.eval_expr(e)?,
+            None => Value::Int(1),
+        };
+        if let (Value::Int(start), Value::Int(stop), Value::Int(step)) = (&start, &stop, &step) {
+            let (stop, step) = (*stop, *step);
+            if step == 0 {
+                return Err(self.err(EvalErrorKind::TypeError { message: "a `for` step cannot be 0".into(), span }));
+            }
+            let mut i = *start;
+            while (step > 0 && i <= stop) || (step < 0 && i >= stop) {
+                if let flow @ Flow::Return(_) = self.run_for_body(stmt, Value::Int(i), span)? {
+                    return Ok(flow);
+                }
+                match i.checked_add(step) {
+                    Some(next) => i = next,
+                    None => break,
+                }
+            }
+            return Ok(Flow::Normal);
+        }
+        let start = self.number_of(start, &stmt.start)?;
+        let stop = self.number_of(stop, &stmt.stop)?;
+        let step = match &stmt.step {
+            Some(e) => self.number_of(step, e)?,
             None => 1.0,
         };
         if step == 0.0 {
             return Err(self.err(EvalErrorKind::TypeError { message: "a `for` step cannot be 0".into(), span }));
         }
         let mut i = start;
-        loop {
-            if step > 0.0 && i > stop {
-                break;
-            }
-            if step < 0.0 && i < stop {
-                break;
-            }
-            self.tick_budget(span)?;
-            self.scope.push();
-            let loop_val = if i.fract() == 0.0 { Value::Int(i as i64) } else { Value::Float(i) };
-            self.scope.set_local(stmt.var.clone(), loop_val);
-            let flow = self.exec_items(&stmt.body);
-            self.scope.pop();
-            match flow? {
-                Flow::Normal => {}
-                flow @ Flow::Return(_) => return Ok(flow),
+        while (step > 0.0 && i <= stop) || (step < 0.0 && i >= stop) {
+            // 2^63 as f64; whole floats in range are shown as Int.
+            const INT_LIMIT: f64 = 9_223_372_036_854_775_808.0;
+            let loop_val =
+                if i.fract() == 0.0 && (-INT_LIMIT..INT_LIMIT).contains(&i) { Value::Int(i as i64) } else { Value::Float(i) };
+            if let flow @ Flow::Return(_) = self.run_for_body(stmt, loop_val, span)? {
+                return Ok(flow);
             }
             i += step;
         }
         Ok(Flow::Normal)
+    }
+
+    fn run_for_body(&mut self, stmt: &ForStmt, value: Value, span: Span) -> Result<Flow, EvalError> {
+        self.tick_budget(span)?;
+        self.scope.push();
+        self.scope.set_fixed(stmt.var.clone(), value);
+        let flow = self.exec_items(&stmt.body);
+        self.scope.pop();
+        flow
+    }
+
+    fn number_of(&self, value: Value, expr: &Expr) -> Result<f64, EvalError> {
+        value.as_number().ok_or_else(|| {
+            self.err(EvalErrorKind::TypeError {
+                message: format!("expected a number, found {}", value.type_name()),
+                span: expr.span,
+            })
+        })
     }
 
     fn exec_while(&mut self, stmt: &WhileStmt, span: Span) -> Result<Flow, EvalError> {
@@ -439,13 +475,6 @@ impl<'rt> Evaluator<'rt> {
         })
     }
 
-    fn eval_number(&mut self, e: &Expr) -> Result<f64, EvalError> {
-        let v = self.eval_expr(e)?;
-        v.as_number().ok_or_else(|| {
-            self.err(EvalErrorKind::TypeError { message: format!("expected a number, found {}", v.type_name()), span: e.span })
-        })
-    }
-
     fn eval_strlit(&mut self, lit: &StrLit, _span: Span) -> Result<String, EvalError> {
         match lit {
             StrLit::Quoted(s) => Ok(s.clone()),
@@ -654,7 +683,7 @@ impl<'rt> Evaluator<'rt> {
         self.function_call_depth += 1;
         self.scope.push();
         for (i, p) in f.params.iter().enumerate() {
-            self.scope.set_local(p.clone(), args.get(i).cloned().unwrap_or(Value::Nil));
+            self.scope.set_fixed(p.clone(), args.get(i).cloned().unwrap_or(Value::Nil));
         }
         let flow = self.exec_items(&f.body);
         self.scope.pop();
