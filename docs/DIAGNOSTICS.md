@@ -74,6 +74,9 @@ A diagnostic includes:
 | `scorium::eval::include_cycle` | An include cycle detected at evaluation time, with the include chain. |
 | `scorium::eval::include_io` | An included file could not be read. |
 | `scorium::eval::include_parse` | An included file failed to parse. |
+| `scorium::eval::step_budget_exceeded` | Loop iterations plus `fn` and host function calls exceeded `max_eval_steps`. |
+| `scorium::eval::string_size_exceeded` | A string value is longer, in UTF-8 bytes, than `max_string_bytes`. |
+| `scorium::eval::list_size_exceeded` | A list value has more items than `max_list_items`. |
 | `scorium::eval::script_error` | A `script { }` block raised a Lua error or hit the instruction budget. |
 | `scorium::eval::loop_budget_exceeded` | The total loop iteration count exceeded the sandbox limit. |
 | `scorium::eval::call_depth_exceeded` | Nested Scorium function calls exceeded the sandbox limit. |

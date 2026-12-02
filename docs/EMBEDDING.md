@@ -252,6 +252,9 @@ let options = RuntimeOptions {
     },
     include_resolver: None,              // None = filesystem, honoring include_policy above
     max_loop_iterations: 1_000_000,      // total loop iters per evaluation
+    max_eval_steps: 10_000_000,          // loop iterations plus fn/host calls
+    max_string_bytes: 16 * 1024 * 1024,  // UTF-8 bytes in one string value
+    max_list_items: 1_000_000,           // items in one list value
     max_function_call_depth: 256,        // nested Scorium `fn` calls
     max_script_instructions: 50_000_000, // Lua VM instrs per script block
     max_lua_memory_bytes: 64 * 1024 * 1024, // Lua-owned memory per runtime

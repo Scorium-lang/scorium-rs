@@ -113,6 +113,38 @@ pub enum EvalErrorKind {
         span: Span,
     },
 
+    #[error("evaluation step budget exceeded ({limit} steps); this program does too much work")]
+    #[diagnostic(
+        code(scorium::eval::step_budget_exceeded),
+        help("Scorium caps loop iterations plus function calls per evaluation as a sandbox limit")
+    )]
+    StepBudgetExceeded {
+        limit: u64,
+        #[label("this step is over the limit")]
+        span: Span,
+    },
+
+    #[error("string of {length} bytes exceeds the limit of {limit} bytes")]
+    #[diagnostic(
+        code(scorium::eval::string_size_exceeded),
+        help("Scorium caps the size of one string value as a sandbox limit")
+    )]
+    StringSizeExceeded {
+        length: usize,
+        limit: usize,
+        #[label("this string is too long")]
+        span: Span,
+    },
+
+    #[error("list of {length} items exceeds the limit of {limit} items")]
+    #[diagnostic(code(scorium::eval::list_size_exceeded), help("Scorium caps the items in one list value as a sandbox limit"))]
+    ListSizeExceeded {
+        length: usize,
+        limit: usize,
+        #[label("this list is too long")]
+        span: Span,
+    },
+
     #[error("function call depth exceeded ({limit}); this function may recurse forever")]
     #[diagnostic(code(scorium::eval::call_depth_exceeded), help("Scorium caps nested `fn` calls as a sandbox limit"))]
     CallDepthExceeded {
@@ -139,6 +171,9 @@ impl EvalErrorKind {
             | Self::IncludeParse { span, .. }
             | Self::ScriptError { span, .. }
             | Self::LoopBudgetExceeded { span, .. }
+            | Self::StepBudgetExceeded { span, .. }
+            | Self::StringSizeExceeded { span, .. }
+            | Self::ListSizeExceeded { span, .. }
             | Self::CallDepthExceeded { span, .. } => *span,
         }
     }

@@ -76,6 +76,23 @@ pub struct RuntimeOptions {
     /// Total `for`/`while` loop iterations allowed across one
     /// evaluation, as a sandbox limit against runaway config scripts.
     pub max_loop_iterations: u64,
+    /// Evaluation steps allowed across one evaluation, including included
+    /// files: one per `for`/`while` iteration and one per call of a
+    /// Scorium `fn` or host function from an expression or call statement
+    /// (color methods are not steps). Step `N + 1` raises
+    /// `scorium::eval::step_budget_exceeded`. Stops programs, such as a
+    /// doubly recursive `fn`, that do exponential work inside the loop
+    /// and depth limits.
+    pub max_eval_steps: u64,
+    /// The largest string value, in UTF-8 bytes. Literals, interpolated
+    /// bare strings, identifier fallback strings, host function results
+    /// and values from Lua all count; a longer one raises
+    /// `scorium::eval::string_size_exceeded`.
+    pub max_string_bytes: usize,
+    /// The most items one list value may hold (nested lists count toward
+    /// their own list). A longer one raises
+    /// `scorium::eval::list_size_exceeded`.
+    pub max_list_items: usize,
     /// Maximum nesting depth for calls to Scorium `fn` definitions.
     pub max_function_call_depth: u32,
     /// Lua VM instructions allowed per `script { }` block.
@@ -96,6 +113,9 @@ impl Default for RuntimeOptions {
             include_policy: IncludePolicy::default(),
             include_resolver: None,
             max_loop_iterations: 1_000_000,
+            max_eval_steps: 10_000_000,
+            max_string_bytes: 16 * 1024 * 1024,
+            max_list_items: 1_000_000,
             max_function_call_depth: 256,
             max_script_instructions: 50_000_000,
             max_lua_memory_bytes: 64 * 1024 * 1024,

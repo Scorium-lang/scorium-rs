@@ -11,6 +11,14 @@ versions.
 
 ### Security
 
+- New whole-evaluation limits from spec sections 3 and 6:
+  `RuntimeOptions::max_eval_steps` (default 10,000,000; one step per loop
+  iteration and per `fn` or host function call, raising
+  `scorium::eval::step_budget_exceeded`), `max_string_bytes` (16 MiB per
+  string value, `scorium::eval::string_size_exceeded`) and
+  `max_list_items` (1,000,000 per list, `scorium::eval::list_size_exceeded`).
+  The step budget stops programs such as a doubly recursive `fn` that do
+  exponential work inside the loop and call-depth limits.
 - `script { }` blocks run in an environment built from the spec's Lua profile
   allowlist. Before this, `dofile` and `loadfile` were reachable and could
   read any file the host process could read. `warn`, `string.dump`,

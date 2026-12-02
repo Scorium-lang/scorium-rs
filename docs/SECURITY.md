@@ -63,6 +63,10 @@ writes to stderr.
 | Limit | Default | Controlled by |
 | --- | --- | --- |
 | Total loop iterations per evaluation | 1,000,000 | `RuntimeOptions::max_loop_iterations` |
+| Evaluation steps (loop iterations plus `fn` and host function calls) | 10,000,000 | `RuntimeOptions::max_eval_steps` |
+| UTF-8 bytes in one string value | 16 MiB | `RuntimeOptions::max_string_bytes` |
+| Items in one list value | 1,000,000 | `RuntimeOptions::max_list_items` |
+| Syntax nesting depth | 256 | `RuntimeOptions::max_nesting_depth` |
 | Nested Scorium `fn` calls | 256 | `RuntimeOptions::max_function_call_depth` |
 | Lua VM instructions per `script { }` block | 50,000,000 | `RuntimeOptions::max_script_instructions` |
 | Lua-owned memory per runtime | 64 MiB | `RuntimeOptions::max_lua_memory_bytes` |

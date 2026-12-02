@@ -848,3 +848,67 @@ fn integer_for_loops_are_exact_and_stop_before_overflow() {
     let Entry::Leaf(last) = entries.last().unwrap() else { panic!() };
     assert_eq!((entries.len(), &last.value), (2, &Value::Float(1.5)));
 }
+
+fn eval_limited(src: &str, options: RuntimeOptions) -> Result<Vec<Entry>, scorium_lua::EvalErrorKind> {
+    let source = Source::new("<test>", src);
+    let doc = scorium_core::parse(&source).unwrap();
+    let runtime = Runtime::with_options(options).unwrap();
+    runtime.evaluate(&doc, &source, Path::new(".")).map(|out| out.entries).map_err(|error| error.kind)
+}
+
+#[test]
+fn step_budget_counts_loop_iterations_and_calls() {
+    let steps = |n| RuntimeOptions { max_eval_steps: n, ..RuntimeOptions::default() };
+    assert!(eval_limited("for i = 1, 3 do\n    x = i\nend", steps(3)).is_ok());
+    let kind = eval_limited("for i = 1, 4 do\n    x = i\nend", steps(3)).unwrap_err();
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::StepBudgetExceeded { limit: 3, .. }), "{kind:?}");
+    // Two iterations plus two calls are four steps.
+    let src = "fn f() {\n}\nfor i = 1, 2 do\n    f()\nend";
+    assert!(eval_limited(src, steps(4)).is_ok());
+    assert!(eval_limited(src, steps(3)).is_err());
+    // Host function calls are steps; color methods are not.
+    let mut runtime = Runtime::with_options(steps(1)).unwrap();
+    runtime.register_function("h", |_| Ok(Value::Int(1)));
+    let source = Source::new("<test>", "@c = #808080\na = c.darken(0.5).lighten(0.5)\nb = h()\nc = h()");
+    let doc = scorium_core::parse(&source).unwrap();
+    let kind = runtime.evaluate(&doc, &source, Path::new(".")).unwrap_err().kind;
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::StepBudgetExceeded { .. }), "{kind:?}");
+    // Exponential recursion stops long before the depth limit would.
+    let fib = "fn fib(n) {\n    if n < 2 then\n        return n\n    end\n    return fib(n - 1) + fib(n - 2)\n}\nx = fib(30)";
+    assert!(matches!(eval_limited(fib, steps(1000)), Err(scorium_lua::EvalErrorKind::StepBudgetExceeded { .. })));
+}
+
+#[test]
+fn string_size_limit_counts_utf8_bytes() {
+    let bytes = |n| RuntimeOptions { max_string_bytes: n, ..RuntimeOptions::default() };
+    let src = "@a = abcdefghij\n@b = $a$a\nx = $b";
+    assert!(eval_limited(src, bytes(20)).is_ok());
+    let kind = eval_limited(src, bytes(19)).unwrap_err();
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::StringSizeExceeded { limit: 19, .. }), "{kind:?}");
+    assert!(eval_limited("x = \"éé\"", bytes(3)).is_err());
+    assert!(eval_limited("x = \"éé\"", bytes(4)).is_ok());
+    assert!(eval_limited("x = abcd", bytes(3)).is_err());
+    assert!(eval_limited("x = cert.pem", bytes(7)).is_err());
+    // Host function results count too.
+    let mut runtime = Runtime::with_options(bytes(3)).unwrap();
+    runtime.register_function("long", |_| Ok(Value::List(vec![Value::Str("abcd".into())])));
+    let source = Source::new("<test>", "x = long()");
+    let doc = scorium_core::parse(&source).unwrap();
+    let kind = runtime.evaluate(&doc, &source, Path::new(".")).unwrap_err().kind;
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::StringSizeExceeded { .. }), "{kind:?}");
+}
+
+#[test]
+fn list_size_limit_is_per_list() {
+    let items = |n| RuntimeOptions { max_list_items: n, ..RuntimeOptions::default() };
+    assert!(eval_limited("x = [1, 2, 3]", items(3)).is_ok());
+    assert!(eval_limited("x = [[1, 2, 3], [4, 5, 6]]", items(3)).is_ok());
+    let kind = eval_limited("x = [1, 2, 3, 4]", items(3)).unwrap_err();
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::ListSizeExceeded { limit: 3, .. }), "{kind:?}");
+    let mut runtime = Runtime::with_options(items(2)).unwrap();
+    runtime.register_function("many", |_| Ok(Value::List(vec![Value::Int(1); 3])));
+    let source = Source::new("<test>", "x = many()");
+    let doc = scorium_core::parse(&source).unwrap();
+    let kind = runtime.evaluate(&doc, &source, Path::new(".")).unwrap_err().kind;
+    assert!(matches!(kind, scorium_lua::EvalErrorKind::ListSizeExceeded { .. }), "{kind:?}");
+}

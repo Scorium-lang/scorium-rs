@@ -300,6 +300,13 @@ fn runtime_options(value: Option<&Json>) -> Result<(RuntimeOptions, HostSetup), 
                 options.max_function_call_depth = number.try_into().map_err(|_| format!("option {key} exceeds u32"))?;
             }
             "max_script_instructions" => options.max_script_instructions = number,
+            "max_eval_steps" => options.max_eval_steps = number,
+            "max_string_bytes" => {
+                options.max_string_bytes = number.try_into().map_err(|_| format!("option {key} exceeds usize"))?;
+            }
+            "max_list_items" => {
+                options.max_list_items = number.try_into().map_err(|_| format!("option {key} exceeds usize"))?;
+            }
             "max_nesting_depth" => {
                 options.max_nesting_depth = number.try_into().map_err(|_| format!("option {key} exceeds usize"))?;
             }

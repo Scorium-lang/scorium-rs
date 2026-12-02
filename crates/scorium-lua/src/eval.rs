@@ -44,6 +44,7 @@ pub(crate) struct Evaluator<'rt> {
     include_root: PathBuf,
     ancestors: Vec<PathBuf>,
     loop_iterations: u64,
+    eval_steps: u64,
     function_call_depth: u32,
     warnings: Vec<String>,
 }
@@ -60,6 +61,7 @@ impl<'rt> Evaluator<'rt> {
             base_dir,
             ancestors: Vec::new(),
             loop_iterations: 0,
+            eval_steps: 0,
             function_call_depth: 0,
             warnings: Vec::new(),
         }
@@ -282,7 +284,46 @@ impl<'rt> Evaluator<'rt> {
         if self.loop_iterations > limit {
             return Err(self.err(EvalErrorKind::LoopBudgetExceeded { limit, span }));
         }
+        self.step(span)
+    }
+
+    /// Counts one evaluation step (a loop iteration or a call starting).
+    fn step(&mut self, span: Span) -> Result<(), EvalError> {
+        self.eval_steps += 1;
+        let limit = self.runtime.options().max_eval_steps;
+        if self.eval_steps > limit {
+            return Err(self.err(EvalErrorKind::StepBudgetExceeded { limit, span }));
+        }
         Ok(())
+    }
+
+    fn check_string_len(&self, length: usize, span: Span) -> Result<(), EvalError> {
+        let limit = self.runtime.options().max_string_bytes;
+        if length > limit {
+            return Err(self.err(EvalErrorKind::StringSizeExceeded { length, limit, span }));
+        }
+        Ok(())
+    }
+
+    fn check_list_len(&self, length: usize, span: Span) -> Result<(), EvalError> {
+        let limit = self.runtime.options().max_list_items;
+        if length > limit {
+            return Err(self.err(EvalErrorKind::ListSizeExceeded { length, limit, span }));
+        }
+        Ok(())
+    }
+
+    /// Applies the string and list size limits to a value that came from
+    /// outside the evaluator (a host function or Lua), nested lists too.
+    fn check_value_size(&self, value: &Value, span: Span) -> Result<(), EvalError> {
+        match value {
+            Value::Str(text) => self.check_string_len(text.len(), span),
+            Value::List(items) => {
+                self.check_list_len(items.len(), span)?;
+                items.iter().try_for_each(|item| self.check_value_size(item, span))
+            }
+            _ => Ok(()),
+        }
     }
 
     fn exec_script(&mut self, block: &ScriptBlock, span: Span) -> Result<(), EvalError> {
@@ -448,10 +489,17 @@ impl<'rt> Evaluator<'rt> {
             }
             ExprKind::Str(lit) => self.eval_strlit(lit, expr.span).map(Value::Str),
             ExprKind::List(items) => {
+                self.check_list_len(items.len(), expr.span)?;
                 let vals = items.iter().map(|e| self.eval_expr(e)).collect::<Result<Vec<_>, _>>()?;
                 Ok(Value::List(vals))
             }
-            ExprKind::Ident(name) => Ok(self.resolve_ident(name).unwrap_or_else(|| Value::Str(name.clone()))),
+            ExprKind::Ident(name) => match self.resolve_ident(name) {
+                Some(value) => Ok(value),
+                None => {
+                    self.check_string_len(name.len(), expr.span)?;
+                    Ok(Value::Str(name.clone()))
+                }
+            },
             ExprKind::Unary(op, operand) => {
                 let v = self.eval_expr(operand)?;
                 self.eval_unary(*op, v, expr.span)
@@ -485,19 +533,29 @@ impl<'rt> Evaluator<'rt> {
         })
     }
 
-    fn eval_strlit(&mut self, lit: &StrLit, _span: Span) -> Result<String, EvalError> {
+    /// Evaluates a string literal, checking the string size limit as the
+    /// result grows so a long interpolation never builds past it.
+    fn eval_strlit(&mut self, lit: &StrLit, span: Span) -> Result<String, EvalError> {
         match lit {
-            StrLit::Quoted(s) => Ok(s.clone()),
+            StrLit::Quoted(s) => {
+                self.check_string_len(s.len(), span)?;
+                Ok(s.clone())
+            }
             StrLit::Bare(parts) => {
                 let mut out = String::new();
                 for part in parts {
                     match part {
-                        StrPart::Lit(s) => out.push_str(s),
-                        StrPart::Interp(name, span) => {
+                        StrPart::Lit(s) => {
+                            self.check_string_len(out.len() + s.len(), span)?;
+                            out.push_str(s);
+                        }
+                        StrPart::Interp(name, name_span) => {
                             let value = self.scope.lookup(name, self.runtime.registry()).ok_or_else(|| {
-                                self.err(EvalErrorKind::UndefinedInterpolation { name: name.clone(), span: *span })
+                                self.err(EvalErrorKind::UndefinedInterpolation { name: name.clone(), span: *name_span })
                             })?;
-                            out.push_str(&value.to_string());
+                            let text = value.to_string();
+                            self.check_string_len(out.len() + text.len(), span)?;
+                            out.push_str(&text);
                         }
                     }
                 }
@@ -686,6 +744,7 @@ impl<'rt> Evaluator<'rt> {
     }
 
     fn call_user_fn(&mut self, f: &FnDef, args: &[Value], span: Span) -> Result<Value, EvalError> {
+        self.step(span)?;
         let limit = self.runtime.options().max_function_call_depth;
         if self.function_call_depth >= limit {
             return Err(self.err(EvalErrorKind::CallDepthExceeded { limit, span }));
@@ -705,7 +764,23 @@ impl<'rt> Evaluator<'rt> {
     }
 
     fn call_host(&mut self, name: &str, args: &[Value], span: Span) -> Result<Value, EvalError> {
-        match self.runtime.registry().get_function(name).cloned() {
+        let function = self.runtime.registry().get_function(name).cloned();
+        if function.is_some() {
+            self.step(span)?;
+        }
+        let result = self.call_host_function(name, function, args, span)?;
+        self.check_value_size(&result, span)?;
+        Ok(result)
+    }
+
+    fn call_host_function(
+        &mut self,
+        name: &str,
+        function: Option<HostFunction>,
+        args: &[Value],
+        span: Span,
+    ) -> Result<Value, EvalError> {
+        match function {
             Some(HostFunction::Native(f)) => f(args).map_err(|message| self.err(EvalErrorKind::TypeError { message, span })),
             Some(HostFunction::Lua(f)) => {
                 // Each call from an expression gets a fresh instruction
@@ -737,6 +812,7 @@ impl<'rt> Evaluator<'rt> {
     fn eval_member(&mut self, base: &Expr, field: &str, span: Span) -> Result<Value, EvalError> {
         if let ExprKind::Ident(name) = &base.kind {
             if self.resolve_ident(name).is_none() {
+                self.check_string_len(name.len() + 1 + field.len(), span)?;
                 return Ok(Value::Str(format!("{name}.{field}")));
             }
         }
